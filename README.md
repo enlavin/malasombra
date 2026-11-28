@@ -20,9 +20,11 @@ sombras yield --year 2025 --res 1.0        # annual insolation summary, no video
 
 Video options: `--step-min` (minutes per frame, default 60), `--fps`, `--res` (grid resolution in m; year mode defaults well at 1.0).
 
+Outputs go to `output/` by default; override per run with `--out DIR` or the `SOMBRA_OUT` env var.
+
 Every command prints `==>` step lines and live progress bars (percentage + ETA; downloads show MB + rate). Piped output degrades to periodic lines.
 
-## Outputs (`sombras-output/`)
+## Outputs (`output/`, see `--out` / `SOMBRA_OUT`)
 
 - `roof_<latXX.XXXXX_lonYY.YYYYY>.json` — building boundary polygon (UTM), roof planes (tilt, azimuth, area)
 - `shadow_<date|year>_r<radius>_<lat-long>.mp4` — shadow animation; timestamp and sun position overlay; cyan outline = study roof

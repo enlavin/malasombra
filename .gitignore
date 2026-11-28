@@ -19,3 +19,4 @@ info
 tmp/
 .worktrees/
 .pi-subagents/
+output

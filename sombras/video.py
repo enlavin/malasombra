@@ -9,8 +9,6 @@ import numpy as np
 import pandas as pd
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
-OUT_DIR = Path("sombras-output")
-
 PAD_BOTTOM = 34
 MIN_MAP_PX = 480  # upscale small grids so the video stays readable
 BASE_COLOR = np.array([235, 232, 226], dtype=np.float32)
@@ -116,7 +114,7 @@ def render_video(grid: dict, bmask: np.ndarray, times: pd.DatetimeIndex,
     """Encode one frame per timestep. shadow_fn(az, alt) -> bool mask."""
     from .progress import Progress, done, step
 
-    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
     step("Building base map (hillshade + building tint)")
     z = np.where(np.isnan(grid["dsm"]), grid["dtm"], grid["dsm"])
     H, W = z.shape

@@ -6,15 +6,23 @@ import os
 import sys
 from pathlib import Path
 
-from .config import DEFAULT_RADIUS_M
+from .config import DEFAULT_OUT_DIR, DEFAULT_RADIUS_M
+from .config import out_dir as resolve_out_dir
 from .shadow import parse_month_range
 
 ENV_LAT = "SOMBRA_LAT"
 ENV_LONG = "SOMBRA_LONG"
+ENV_OUT = "SOMBRA_OUT"
 
 
 def _geo_tag(lat: float, lon: float) -> str:
     return f"lat{lat:.5f}_lon{lon:.5f}"
+
+
+def _out_dir(args: argparse.Namespace) -> Path:
+    d = resolve_out_dir(getattr(args, "out", None))
+    d.mkdir(parents=True, exist_ok=True)
+    return d
 
 
 def _house(args: argparse.Namespace) -> dict | None:
@@ -84,8 +92,7 @@ def cmd_roof(args: argparse.Namespace) -> int:
             f"{p['azimuth_deg']:.0f} deg, area {p['area_m2']:.0f} m2, "
             f"height {p['mean_height_m']:.1f} m"
         )
-    out = Path("sombras-output") / f"roof_{_geo_tag(lat, lon)}.json"
-    out.parent.mkdir(parents=True, exist_ok=True)
+    out = _out_dir(args) / f"roof_{_geo_tag(lat, lon)}.json"
     save_report(r, out)
     print(f"report: {out}")
     return 0
@@ -93,10 +100,11 @@ def cmd_roof(args: argparse.Namespace) -> int:
 
 def cmd_video(args: argparse.Namespace) -> int:
     from .study import Study
-    from .video import OUT_DIR, render_video
+    from .video import render_video
 
     lat, lon = _coords(args)
     geo = _geo_tag(lat, lon)
+    out_dir = _out_dir(args)
     res = args.res
     st = Study(lat, lon, args.radius, res=res)
     house = _house(args)
@@ -143,7 +151,7 @@ def cmd_video(args: argparse.Namespace) -> int:
             step("WARNING: sun is below the horizon at this hour on every "
                  "frame — the video will be all night frames")
         render_video(st.grid, st.roof["mask"], times, sp, None, fn,
-                     OUT_DIR / f"shadow_{scope}_h{hr}_r{int(args.radius)}_{geo}.mp4",
+                     out_dir / f"shadow_{scope}_h{hr}_r{int(args.radius)}_{geo}.mp4",
                      fps=args.fps,
                      label=f"r={int(args.radius)}m h={args.hour}",
                      codec=args.codec, outline_poly=outline)
@@ -156,7 +164,7 @@ def cmd_video(args: argparse.Namespace) -> int:
         step(f"Solar positions: {len(times)} timesteps "
              f"({args.step_min} min apart, Europe/Madrid)")
         render_video(st.grid, st.roof["mask"], times, sp, None, fn,
-                     OUT_DIR / name, fps=args.fps,
+                     out_dir / name, fps=args.fps,
                      label=f"r={int(args.radius)}m", codec=args.codec,
                      outline_poly=outline)
     else:
@@ -167,7 +175,7 @@ def cmd_video(args: argparse.Namespace) -> int:
         step(f"Solar positions: {len(times)} timesteps "
              f"({args.step_min} min apart, Europe/Madrid)")
         render_video(st.grid, st.roof["mask"], times, sp, None, fn,
-                     OUT_DIR / name, fps=args.fps,
+                     out_dir / name, fps=args.fps,
                      label=f"r={int(args.radius)}m", codec=args.codec,
                      outline_poly=outline)
         print("Computing annual yield summary ...")
@@ -177,7 +185,7 @@ def cmd_video(args: argparse.Namespace) -> int:
             print(row)
         import json
 
-        out = OUT_DIR / f"yield_{args.year}_r{int(args.radius)}_{geo}.json"
+        out = out_dir / f"yield_{args.year}_r{int(args.radius)}_{geo}.json"
         out.write_text(json.dumps(summ, indent=2))
         print(f"report: {out}")
     return 0
@@ -187,10 +195,10 @@ def cmd_yield(args: argparse.Namespace) -> int:
     import json
 
     from .study import Study
-    from .video import OUT_DIR
 
     lat, lon = _coords(args)
     geo = _geo_tag(lat, lon)
+    out_dir = _out_dir(args)
     st = Study(lat, lon, args.radius, res=getattr(args, "res", None))
     times, sp = st.times_solpos(date=args.date, year=args.year,
                                 step_min=args.step_min)
@@ -200,8 +208,7 @@ def cmd_yield(args: argparse.Namespace) -> int:
         print(row)
     name = (f"yield_{args.year}_r{int(args.radius)}_{geo}" if args.year
             else f"yield_{args.date}_r{int(args.radius)}_{geo}")
-    out = OUT_DIR / f"{name}.json"
-    out.parent.mkdir(parents=True, exist_ok=True)
+    out = out_dir / f"{name}.json"
     out.write_text(json.dumps(summ, indent=2))
     print(f"report: {out}")
     return 0
@@ -222,6 +229,9 @@ def build_parser() -> argparse.ArgumentParser:
                         help="house outline file (CSV: Point,X,Y,Alt,EPSG); "
                              "centers the study on the polygon and draws it "
                              "instead of the detected roof outline")
+    common.add_argument("--out", default=argparse.SUPPRESS,
+                        help="output directory (or set env "
+                             f"{ENV_OUT}; default: {DEFAULT_OUT_DIR})")
 
     p = argparse.ArgumentParser(prog="sombras", parents=[common],
                                 description="PNOA LiDAR shadow study")
@@ -277,6 +287,8 @@ def main() -> int:
         args.long = None
     if not hasattr(args, "radius"):
         args.radius = DEFAULT_RADIUS_M
+    if not hasattr(args, "out"):
+        args.out = None
     return args.func(args)
 
 
