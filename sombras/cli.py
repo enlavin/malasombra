@@ -13,7 +13,19 @@ ENV_LAT = "SOMBRA_LAT"
 ENV_LONG = "SOMBRA_LONG"
 
 
+def _house(args: argparse.Namespace) -> dict | None:
+    path = getattr(args, "house", None)
+    if path is None:
+        return None
+    from .house import load_house
+
+    return load_house(path)
+
+
 def _coords(args: argparse.Namespace) -> tuple[float, float]:
+    house = _house(args)
+    if house is not None:
+        return house["center"]
     lat = args.lat if args.lat is not None else os.environ.get(ENV_LAT)
     lon = args.long if args.long is not None else os.environ.get(ENV_LONG)
     if lat is None or lon is None:
@@ -56,6 +68,11 @@ def cmd_roof(args: argparse.Namespace) -> int:
     lat, lon = _coords(args)
     st = Study(lat, lon, args.radius, res=getattr(args, "res", None))
     r = st.roof
+    house = _house(args)
+    if house is not None:
+        from .house import house_polygon_utm
+
+        r["house_polygon_utm"] = house_polygon_utm(house)
     print(f"building area: {r['area_m2']:.0f} m2  ({len(r['polygon_utm'])} boundary pts)")
     for i, p in enumerate(r["planes"], 1):
         print(
@@ -77,6 +94,10 @@ def cmd_video(args: argparse.Namespace) -> int:
     lat, lon = _coords(args)
     res = args.res
     st = Study(lat, lon, args.radius, res=res)
+    house = _house(args)
+    from .house import house_polygon_utm
+
+    outline = (house_polygon_utm(house) if house is not None else None)
     from .progress import step
 
     if args.month and args.date:
@@ -120,7 +141,7 @@ def cmd_video(args: argparse.Namespace) -> int:
                      OUT_DIR / f"shadow_{scope}_h{hr}_r{int(args.radius)}.mp4",
                      fps=args.fps,
                      label=f"r={int(args.radius)}m h={args.hour}",
-                     codec=args.codec)
+                     codec=args.codec, outline_poly=outline)
         return 0
     if args.date:
         times, sp = st.times_solpos(date=args.date, year=None,
@@ -131,7 +152,8 @@ def cmd_video(args: argparse.Namespace) -> int:
              f"({args.step_min} min apart, Europe/Madrid)")
         render_video(st.grid, st.roof["mask"], times, sp, None, fn,
                      OUT_DIR / name, fps=args.fps,
-                     label=f"r={int(args.radius)}m", codec=args.codec)
+                     label=f"r={int(args.radius)}m", codec=args.codec,
+                     outline_poly=outline)
     else:
         times, sp = st.times_solpos(date=None, year=args.year,
                                     step_min=args.step_min)
@@ -141,7 +163,8 @@ def cmd_video(args: argparse.Namespace) -> int:
              f"({args.step_min} min apart, Europe/Madrid)")
         render_video(st.grid, st.roof["mask"], times, sp, None, fn,
                      OUT_DIR / name, fps=args.fps,
-                     label=f"r={int(args.radius)}m", codec=args.codec)
+                     label=f"r={int(args.radius)}m", codec=args.codec,
+                     outline_poly=outline)
         print("Computing annual yield summary ...")
         summ = st.yield_summary(times, sp, args.step_min)
         print(f"sky view factor (roof): {summ['svf_mean']}")
@@ -189,6 +212,10 @@ def build_parser() -> argparse.ArgumentParser:
                              f"{ENV_LONG})")
     common.add_argument("--radius", type=float, default=argparse.SUPPRESS,
                         help="study radius in meters")
+    common.add_argument("--house", default=argparse.SUPPRESS,
+                        help="house outline file (CSV: Point,X,Y,Alt,EPSG); "
+                             "centers the study on the polygon and draws it "
+                             "instead of the detected roof outline")
 
     p = argparse.ArgumentParser(prog="sombras", parents=[common],
                                 description="PNOA LiDAR shadow study")

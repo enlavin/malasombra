@@ -99,10 +99,20 @@ def _encoder_args(codec: str) -> tuple[str, list[str]]:
     raise ValueError(f"unknown codec {codec}")
 
 
+def _poly_outline(poly_px: list[tuple[float, float]], H: int,
+                  W: int) -> np.ndarray:
+    """Boolean mask with the closed polygon drawn on the grid."""
+    img = Image.new("L", (W, H), 0)
+    pts = [(x, y) for x, y in poly_px]
+    ImageDraw.Draw(img).line(pts + [pts[0]], fill=255, width=2)
+    return np.asarray(img) > 0
+
+
 def render_video(grid: dict, bmask: np.ndarray, times: pd.DatetimeIndex,
                  solpos: pd.DataFrame, masks: list[np.ndarray] | None,
                  shadow_fn, out_path: Path, fps: int = 10,
-                 label: str = "", codec: str = "h264") -> None:
+                 label: str = "", codec: str = "h264",
+                 outline_poly: list[tuple[float, float]] | None = None) -> None:
     """Encode one frame per timestep. shadow_fn(az, alt) -> bool mask."""
     from .progress import Progress, done, step
 
@@ -121,7 +131,12 @@ def render_video(grid: dict, bmask: np.ndarray, times: pd.DatetimeIndex,
     base[building_px] = _building_tint(
         grid["height"][:H, :W][building_px], shade[building_px]
     )
-    outline = _outline_mask(bmask)[:H, :W]
+    if outline_poly is not None:
+        px = [((e - grid["x0"]) / res, (n - grid["y0"]) / res)
+              for e, n in outline_poly]
+        outline = _poly_outline(px, H, W)[:H, :W]
+    else:
+        outline = _outline_mask(bmask)[:H, :W]
     base = base[:H, :W]
     font = _font(18)
     roof_color = np.array([30, 200, 255], dtype=np.float32)
