@@ -20,6 +20,7 @@ from .shadow import (
     sky_view_factor,
     solar_positions,
     solar_times,
+    solar_times_fixed_hour,
 )
 
 
@@ -144,8 +145,12 @@ class Study:
         return fn
 
     def times_solpos(self, date: str | None, year: int | None,
-                     step_min: int):
-        times = solar_times(year=year, date=date, step_min=step_min)
+                     step_min: int, month: int | None = None,
+                     hour: str | None = None):
+        if hour is not None:
+            times = solar_times_fixed_hour(year=year, month=month, hour=hour)
+        else:
+            times = solar_times(year=year, date=date, step_min=step_min)
         sp = solar_positions(self.loc, times)
         return times, sp
 
