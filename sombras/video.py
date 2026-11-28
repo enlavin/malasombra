@@ -14,7 +14,8 @@ OUT_DIR = Path("sombras-output")
 PAD_BOTTOM = 34
 MIN_MAP_PX = 480  # upscale small grids so the video stays readable
 BASE_COLOR = np.array([235, 232, 226], dtype=np.float32)
-BUILDING_TINT = np.array([170, 170, 178], dtype=np.float32)
+# warm brown: shadowed ground stays cool-gray, so buildings read as buildings
+BUILDING_TINT = np.array([176, 128, 88], dtype=np.float32)
 SHADOW_FACTOR = 0.45   # brightness multiplier of fully shadowed pixels
 SHADOW_OPACITY = 1.0   # shadow strength: 1 = full, <1 blends toward lit color
 SHADOW_FEATHER_PX = 1.0  # soft shadow edge radius, in grid pixels
