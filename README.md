@@ -24,9 +24,11 @@ Every command prints `==>` step lines and live progress bars (percentage + ETA; 
 
 ## Outputs (`sombras-output/`)
 
-- `roof.json` — building boundary polygon (UTM), roof planes (tilt, azimuth, area)
-- `shadow_<date|year>_r<radius>.mp4` — shadow animation; timestamp and sun position overlay; cyan outline = study roof
-- `yield_<year>_r<radius>.json` — per-plane annual insolation (kWh/m²) with shading, estimated generation at PR 0.80
+- `roof_<latXX.XXXXX_lonYY.YYYYY>.json` — building boundary polygon (UTM), roof planes (tilt, azimuth, area)
+- `shadow_<date|year>_r<radius>_<lat-long>.mp4` — shadow animation; timestamp and sun position overlay; cyan outline = study roof
+- `yield_<year>_r<radius>_<lat-long>.json` — per-plane annual insolation (kWh/m²) with shading, estimated generation at PR 0.80
+
+Coordinate-dependent outputs embed a `latXX.XXXXX_lonYY.YYYYY` tag (5 decimal places ≈ 1 m) so files from different locations never collide.
 
 ## Notes
 
