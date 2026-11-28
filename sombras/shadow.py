@@ -82,6 +82,9 @@ def horizon_map(dsm: np.ndarray, dtm: np.ndarray, res: float,
     nsec = int(round(360.0 / sector_deg))
     hor = np.zeros((nsec, H, W), dtype=np.float32)
     ladder = _step_ladder(max(H, W))
+    from .progress import Progress
+
+    prog = Progress(nsec, "horizon")
     for k in range(nsec):
         a = math.radians(k * sector_deg)
         dr_f, dc_f = math.cos(a), math.sin(a)
@@ -102,6 +105,8 @@ def horizon_map(dsm: np.ndarray, dtm: np.ndarray, res: float,
             diff = z[dr_src, dc_src] - z[dr_dst, dc_dst]
             np.maximum(hk[dr_dst, dc_dst], (diff / dist).astype(np.float32),
                        out=hk[dr_dst, dc_dst])
+        prog.update(k + 1)
+    prog.finish()
     return hor
 
 

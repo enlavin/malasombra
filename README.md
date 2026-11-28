@@ -19,6 +19,8 @@ Global flags before the subcommand: `--lat`, `--long`, `--radius`.
 
 Video options: `--step-min` (minutes per frame, default 60), `--fps`, `--res` (grid resolution in m; year mode defaults well at 1.0).
 
+Every command prints `==>` step lines and live progress bars (percentage + ETA; downloads show MB + rate). Piped output degrades to periodic lines.
+
 ## Outputs (`sombras-output/`)
 
 - `roof.json` — building boundary polygon (UTM), roof planes (tilt, azimuth, area)

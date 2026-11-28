@@ -9,6 +9,8 @@ for a one-time manual download into the cache directory.
 import math
 import re
 import sys
+import threading
+import time
 from pathlib import Path
 
 import requests
@@ -134,7 +136,29 @@ def download_tile(sec: str, dest: Path) -> bool:
             with page.expect_download(timeout=1800_000) as dl_info:
                 page.click("#bDescDir")
             dl = dl_info.value
-            dl.save_as(str(dest))
+            from .progress import Progress
+
+            prog = Progress(None, "download")
+            err: list[str] = []
+            part = dest.with_suffix(dest.suffix + ".part")
+
+            def save() -> None:
+                try:
+                    dl.save_as(str(part))
+                except Exception as ex:  # noqa: BLE001
+                    err.append(str(ex))
+
+            t = threading.Thread(target=save)
+            t.start()
+            while t.is_alive():
+                if part.exists():
+                    prog.update(part.stat().st_size)
+                time.sleep(1.0)
+            prog.finish()
+            if err:
+                part.unlink(missing_ok=True)
+                raise RuntimeError(err[0])
+            part.replace(dest)
             ok = True
         except PWTimeout:
             print("Browser flow did not yield a download (captcha or page change).")
@@ -151,23 +175,27 @@ def _chromium_path() -> str | None:
 
 
 def fetch(lat: float, lon: float, radius_m: float) -> list[Path]:
+    from .progress import done, step
+
     PNOA_DIR.mkdir(parents=True, exist_ok=True)
+    step(f"Searching {SERIE} tiles intersecting r={radius_m:.0f} m bbox")
     tiles = find_tiles(lat, lon, radius_m)
     if not tiles:
         print("No tiles found for this location/series.")
         return []
+    done(f"{len(tiles)} tile(s): " + ", ".join(t["name"] for t in tiles))
     results = []
-    for t in tiles:
+    for i, t in enumerate(tiles, 1):
         name = t["name"]
         dest = PNOA_DIR / name
         if dest.exists():
-            print(f"CACHED  {name}")
+            step(f"[{i}/{len(tiles)}] {name} already cached")
             results.append(dest)
             continue
-        print(f"Downloading {name} (sec={t['sec']}) via browser flow ...")
+        step(f"[{i}/{len(tiles)}] Downloading {name} (browser flow, reCAPTCHA v3)")
         if download_tile(t["sec"], dest):
             size_mb = dest.stat().st_size / 1e6
-            print(f"DONE    {name} ({size_mb:.1f} MB)")
+            done(f"saved {dest} ({size_mb:.1f} MB)")
             results.append(dest)
         else:
             print(

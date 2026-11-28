@@ -69,6 +69,10 @@ def cmd_video(args: argparse.Namespace) -> int:
                                     step_min=args.step_min)
         fn = st.shadow_fn_day()
         name = f"shadow_{args.date}_r{int(args.radius)}.mp4"
+        from .progress import step
+
+        step(f"Solar positions: {len(times)} timesteps "
+             f"({args.step_min} min apart, Europe/Madrid)")
         render_video(st.grid, st.roof["mask"], times, sp, None, fn,
                      OUT_DIR / name, fps=args.fps,
                      label=f"r={int(args.radius)}m")
@@ -77,6 +81,10 @@ def cmd_video(args: argparse.Namespace) -> int:
                                     step_min=args.step_min)
         fn = st.shadow_fn_year()
         name = f"shadow_{args.year}_r{int(args.radius)}.mp4"
+        from .progress import step
+
+        step(f"Solar positions: {len(times)} timesteps "
+             f"({args.step_min} min apart, Europe/Madrid)")
         render_video(st.grid, st.roof["mask"], times, sp, None, fn,
                      OUT_DIR / name, fps=args.fps,
                      label=f"r={int(args.radius)}m")

@@ -33,9 +33,14 @@ class Study:
             ".cache/sombras/pnoa/PNOA_*NPC*.LAZ"))
         if not laz:
             raise SystemExit("No LiDAR tiles cached. Run `sombras fetch` first.")
+        from .progress import step
+
+        step(f"Loading DSM from {len(laz)} cached tile(s)")
         self.grid = load_or_build(laz, lat, lon, radius_m)
         if res is not None and res != self.grid["res"]:
+            step(f"Regridding to {res} m for faster rendering")
             self.grid = _regrid(self.grid, res)
+        step("Segmenting the building under the GPS point")
         self.roof = find_building(self.grid)
         e, n = to_utm(lat, lon)
         z = np.where(np.isnan(self.grid["dsm"]), self.grid["dtm"],
@@ -54,15 +59,20 @@ class Study:
 
     # ---- year mode: cached horizon map
     def shadow_fn_year(self):
+        from .progress import done, step
+
         hor_path = DSM_DIR / f"horizon_r{int(self.radius)}_res{self.grid['res']}.npz"
         if hor_path.exists():
+            step("Loading cached horizon map")
             hor = np.load(hor_path)["hor"]
         else:
-            print("Computing horizon map (one-time) ...")
+            step(f"Computing horizon map ({HORIZON_SECTOR_DEG:.0f}° sectors, "
+                 f"one-time)")
             hor = horizon_map(self.grid["dsm"], self.grid["dtm"],
                               self.grid["res"], HORIZON_SECTOR_DEG)
             DSM_DIR.mkdir(parents=True, exist_ok=True)
             np.savez_compressed(hor_path, hor=hor)
+        done(f"horizon map: {hor.shape[0]} sectors x {hor.shape[1]}x{hor.shape[2]} cells")
         sd = HORIZON_SECTOR_DEG
 
         def fn(az: float, alt: float) -> np.ndarray:
@@ -86,19 +96,26 @@ class Study:
         svf = sky_view_factor(hor, self.roof["mask"])
         hours = step_min / 60.0
         rows = []
-        for plane in self.roof["planes"]:
+        from .progress import Progress, done, step
+
+        for pi, plane in enumerate(self.roof["planes"], 1):
+            step(f"Plane {pi}/{len(self.roof['planes'])}: tilt "
+                 f"{plane['tilt_deg']:.1f}° az {plane['azimuth_deg']:.0f}° — "
+                 "computing shaded plane irradiance")
             poa = poa_on_plane(cs, sp, plane["tilt_deg"], plane["azimuth_deg"])
             beam = np.nan_to_num(poa["poa_direct"].to_numpy())
             diff = np.nan_to_num(poa["poa_diffuse"].to_numpy())
             sunlit = np.zeros((len(times), int(self.roof["mask"].sum())),
                               dtype=bool)
+            prog = Progress(len(times), "sun")
             for i in range(len(times)):
                 alt = float(sp["apparent_elevation"].iloc[i])
-                if alt <= 0:
-                    continue
-                sunlit[i] = ~shadow_fn(
-                    float(sp["azimuth"].iloc[i]), alt
-                )[self.roof["mask"]]
+                if alt > 0:
+                    sunlit[i] = ~shadow_fn(
+                        float(sp["azimuth"].iloc[i]), alt
+                    )[self.roof["mask"]]
+                prog.update(i + 1)
+            prog.finish()
             frac = sunlit.mean(axis=1)
             insol = float(np.sum(beam * frac * hours + diff * svf.mean() * hours)
                           ) / 1000.0
@@ -112,6 +129,7 @@ class Study:
                     insol * plane["area_m2"] * 0.80, 0
                 ),
             })
+            done(f"plane {pi}: {insol:.0f} kWh/m2/yr shaded insolation")
         return {"planes": rows, "svf_mean": round(float(svf.mean()), 3)}
 
 

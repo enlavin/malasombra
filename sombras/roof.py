@@ -11,9 +11,12 @@ HEIGHT_THRESHOLD_M = 2.5
 
 
 def find_building(grid: dict) -> dict:
+    from .progress import done, step
+
     h = grid["height"]
     dsm = grid["dsm"]
     res = grid["res"]
+    step("Labeling building components (height > 2.5 m)")
     mask = h > HEIGHT_THRESHOLD_M
     labeled = ndimage.label(mask)
     lab = cast(np.ndarray, labeled[0] if isinstance(labeled, tuple) else labeled)
@@ -34,6 +37,7 @@ def find_building(grid: dict) -> dict:
             raise SystemExit("No building found under/near the GPS point.")
         lid = nearest
     bmask = lab == lid
+    done(f"study building: component {lid}, {int(bmask.sum()):,} cells")
 
     area = float(bmask.sum()) * res * res
 
@@ -42,9 +46,12 @@ def find_building(grid: dict) -> dict:
     px = xs * res
     py = ys * res
     pz = dsm[ys, xs]
+    step("Fitting roof plane(s)")
     planes = _fit_planes(px, py, pz, res)
+    done(f"{len(planes)} plane(s)")
 
     # ---- boundary polygon (matplotlib contour on the mask)
+    step("Tracing boundary polygon")
     import matplotlib
 
     matplotlib.use("Agg")
@@ -60,6 +67,7 @@ def find_building(grid: dict) -> dict:
     segs = list(cs.allsegs[0])
     plt.close(fig)
     seg = max(segs, key=len) if segs else np.zeros((0, 2))
+    done(f"largest contour: {len(seg)} points")
     # contour coords are (x_px, y_px) in grid units; to UTM
     poly_utm = [
         [float(grid["x0"] + x), float(grid["y0"] + y)] for x, y in seg

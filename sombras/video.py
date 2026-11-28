@@ -69,7 +69,10 @@ def render_video(grid: dict, bmask: np.ndarray, times: pd.DatetimeIndex,
                  shadow_fn, out_path: Path, fps: int = 10,
                  label: str = "") -> None:
     """Encode one frame per timestep. shadow_fn(az, alt) -> bool mask."""
+    from .progress import Progress, done, step
+
     OUT_DIR.mkdir(parents=True, exist_ok=True)
+    step("Building base map (hillshade + building tint)")
     z = np.where(np.isnan(grid["dsm"]), grid["dtm"], grid["dsm"])
     h = grid["height"]
     res = grid["res"]
@@ -84,6 +87,8 @@ def render_video(grid: dict, bmask: np.ndarray, times: pd.DatetimeIndex,
     font = _font(18)
     roof_color = np.array([30, 200, 255], dtype=np.float32)
 
+    n = len(times)
+    step(f"Encoding {n} frames -> {out_path}")
     proc = subprocess.Popen(
         [
             "ffmpeg", "-y", "-loglevel", "error",
@@ -95,7 +100,7 @@ def render_video(grid: dict, bmask: np.ndarray, times: pd.DatetimeIndex,
         stdin=subprocess.PIPE,
     )
     assert proc.stdin is not None
-    n = len(times)
+    prog = Progress(n, "frames")
     for idx in range(n):
         t = cast(pd.Timestamp, times[idx])
         alt = float(solpos["apparent_elevation"].iloc[idx])
@@ -115,8 +120,9 @@ def render_video(grid: dict, bmask: np.ndarray, times: pd.DatetimeIndex,
         draw.text((8, H + 7), stamp + info + ("  " + label if label else ""),
                   fill=(240, 240, 240), font=font)
         proc.stdin.write(img.tobytes())
-        if idx % 500 == 0:
-            print(f"  frame {idx}/{n}")
+        prog.update(idx + 1)
+    prog.finish()
     proc.stdin.close()
     proc.wait()
-    print(f"WROTE {out_path}")
+    size_mb = out_path.stat().st_size / 1e6
+    done(f"{out_path} ({size_mb:.1f} MB, {n} frames @ {fps} fps)")

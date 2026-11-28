@@ -15,27 +15,54 @@ def build_dsm(laz_paths: list, lat: float, lon: float, radius_m: float,
     import laspy
 
     from .geo import to_utm
+    from .progress import Progress, done, step
 
+    step("Computing study bbox (ETRS89 / UTM 30N)")
     e, n = to_utm(lat, lon)
     x0, y0 = e - radius_m, n - radius_m
     w = int(round(2 * radius_m / res))
     h = int(round(2 * radius_m / res))
     x1, y1 = x0 + w * res, y0 + h * res
+    done(f"E {x0:.0f}..{x1:.0f}  N {y0:.0f}..{y1:.0f}  grid {w}x{h} @ {res} m")
 
     points = []
-    for path in laz_paths:
-        las = laspy.read(str(path))
-        xs = np.asarray(las.x)
-        ys = np.asarray(las.y)
-        zs = np.asarray(las.z)
-        cls = np.asarray(las.classification)
-        m = (xs >= x0) & (xs < x1) & (ys >= y0) & (ys < y1)
-        points.append(np.stack([xs[m], ys[m], zs[m], cls[m]], axis=1))
+    for idx, path in enumerate(laz_paths, 1):
+        step(f"Reading tile {path.name} ({idx}/{len(laz_paths)})")
+        try:
+            with laspy.open(str(path)) as reader:
+                prog = Progress(reader.header.point_count, "read")
+                seen = 0
+                for chunk in reader.chunk_iterator(1_000_000):
+                    xs = np.asarray(chunk.x)
+                    ys = np.asarray(chunk.y)
+                    zs = np.asarray(chunk.z)
+                    cls = np.asarray(chunk.classification)
+                    m = (xs >= x0) & (xs < x1) & (ys >= y0) & (ys < y1)
+                    if m.any():
+                        points.append(np.stack([xs[m], ys[m], zs[m], cls[m]], axis=1))
+                    seen += len(chunk)
+                    prog.update(seen)
+            prog.finish()
+            if seen < reader.header.point_count:
+                raise OSError(
+                    f"{path.name}: read {seen} of {reader.header.point_count} "
+                    "points (file truncated?)"
+                )
+        except Exception as ex:
+            if isinstance(ex, (KeyboardInterrupt, SystemExit)):
+                raise
+            raise SystemExit(
+                f"Failed to read {path} ({ex}).\n"
+                "The file may be a partial download: delete it and re-run "
+                "`sombras fetch`."
+            ) from ex
     pts = np.concatenate(points)
+    done(f"{len(pts):,} points inside bbox")
     if len(pts) == 0:
         raise SystemExit("No LiDAR points inside the study bbox.")
 
     # ---- DSM: max height per cell
+    step("Binning DSM (max height per cell)")
     ix = np.clip(((pts[:, 0] - x0) / res).astype(np.int64), 0, w - 1)
     jy = np.clip(((pts[:, 1] - y0) / res).astype(np.int64), 0, h - 1)
     flat = jy * w + ix
@@ -46,7 +73,9 @@ def build_dsm(laz_paths: list, lat: float, lon: float, radius_m: float,
     dsm[np.isneginf(dsm)] = np.nan
 
     # ---- DTM: ground points binned at 2 m (median), then upsampled
+    step("Building DTM from ground returns")
     g = pts[pts[:, 3] == LAS_GROUND]
+    done(f"{len(g):,} ground points")
     if len(g) < 100:
         raise SystemExit("Too few ground points; cannot build DTM.")
     co = int(round(2.0 / res))
@@ -59,6 +88,7 @@ def build_dsm(laz_paths: list, lat: float, lon: float, radius_m: float,
     dtm = ndimage.gaussian_filter(dtm, sigma=1.0, mode="nearest")
 
     # ---- fill DSM gaps
+    step("Filling DSM gaps")
     known = ~np.isnan(dsm)
     if (~known).any():
         near = _fill_nan(dsm)
@@ -110,10 +140,16 @@ def cache_path(radius_m: float) -> Path:
 
 
 def load_or_build(laz_paths: list, lat: float, lon: float, radius_m: float) -> dict:
+    from .progress import done, step
+
     path = cache_path(radius_m)
     if path.exists():
+        step(f"Loading cached DSM ({path.name})")
         data = np.load(path)
+        done(f"grid {data['dsm'].shape[1]}x{data['dsm'].shape[0]} @ {float(data['res'])} m")
         return {k: data[k] for k in data.files}
     grid = build_dsm(laz_paths, lat, lon, radius_m)
+    step(f"Caching DSM -> {path}")
     np.savez_compressed(path, **grid)
+    done(f"{path.stat().st_size / 1e6:.1f} MB")
     return grid
