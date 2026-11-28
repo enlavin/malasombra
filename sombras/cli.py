@@ -122,6 +122,7 @@ def cmd_video(args: argparse.Namespace) -> int:
     if not (args.date or args.year or args.month):
         raise SystemExit("one of --date, --year, or --month (with --hour) "
                          "is required")
+    sfx = "_inc" if args.incidence else ""
 
     if args.hour:
         hr = args.hour.replace(":", "")
@@ -151,33 +152,34 @@ def cmd_video(args: argparse.Namespace) -> int:
             step("WARNING: sun is below the horizon at this hour on every "
                  "frame — the video will be all night frames")
         render_video(st.grid, st.roof["mask"], times, sp, None, fn,
-                     out_dir / f"shadow_{scope}_h{hr}_r{int(args.radius)}_{geo}.mp4",
+                     out_dir / f"shadow_{scope}_h{hr}_r{int(args.radius)}{sfx}_{geo}.mp4",
                      fps=args.fps,
                      label=f"r={int(args.radius)}m h={args.hour}",
-                     codec=args.codec, outline_poly=outline)
+                     codec=args.codec, outline_poly=outline,
+                     show_incidence=args.incidence)
         return 0
     if args.date:
         times, sp = st.times_solpos(date=args.date, year=None,
                                     step_min=args.step_min)
         fn = st.shadow_fn_day()
-        name = f"shadow_{args.date}_r{int(args.radius)}_{geo}.mp4"
+        name = f"shadow_{args.date}_r{int(args.radius)}{sfx}_{geo}.mp4"
         step(f"Solar positions: {len(times)} timesteps "
              f"({args.step_min} min apart, Europe/Madrid)")
         render_video(st.grid, st.roof["mask"], times, sp, None, fn,
                      out_dir / name, fps=args.fps,
                      label=f"r={int(args.radius)}m", codec=args.codec,
-                     outline_poly=outline)
+                     outline_poly=outline, show_incidence=args.incidence)
     else:
         times, sp = st.times_solpos(date=None, year=args.year,
                                     step_min=args.step_min)
         fn = st.shadow_fn_year()
-        name = f"shadow_{args.year}_r{int(args.radius)}_{geo}.mp4"
+        name = f"shadow_{args.year}_r{int(args.radius)}{sfx}_{geo}.mp4"
         step(f"Solar positions: {len(times)} timesteps "
              f"({args.step_min} min apart, Europe/Madrid)")
         render_video(st.grid, st.roof["mask"], times, sp, None, fn,
                      out_dir / name, fps=args.fps,
                      label=f"r={int(args.radius)}m", codec=args.codec,
-                     outline_poly=outline)
+                     outline_poly=outline, show_incidence=args.incidence)
         print("Computing annual yield summary ...")
         summ = st.yield_summary(times, sp, args.step_min)
         print(f"sky view factor (roof): {summ['svf_mean']}")
@@ -265,6 +267,9 @@ def build_parser() -> argparse.ArgumentParser:
     v.add_argument("--res", type=float, default=None, help="grid resolution override (m)")
     v.add_argument("--codec", default="h264", choices=["h264", "mpeg4", "vp9"],
                    help="video codec (mpeg4/vp9 for players without H.264)")
+    v.add_argument("--incidence", action="store_true",
+                   help="color sunlit roofs by sun incidence angle "
+                        "(green=perpendicular ... red=grazing)")
     v.set_defaults(func=cmd_video)
 
     y = sub.add_parser("yield", parents=[common],

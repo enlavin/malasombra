@@ -18,7 +18,7 @@ sombras video --year 2025 --res 1.0        # whole-year animation, one frame per
 sombras yield --year 2025 --res 1.0        # annual insolation summary, no video
 ```
 
-Video options: `--step-min` (minutes per frame, default 60), `--fps`, `--res` (grid resolution in m; year mode defaults well at 1.0).
+Video options: `--step-min` (minutes per frame, default 60), `--fps`, `--res` (grid resolution in m; year mode defaults well at 1.0), `--incidence` (color sunlit roofs by sun incidence angle computed from the per-pixel DSM slope: green = perpendicular, yellow ≈ 45°, red = grazing, gray = sun behind the slope; the label bar shows the mean incidence angle over the study roof).
 
 Outputs go to `output/` by default; override per run with `--out DIR` or the `SOMBRA_OUT` env var.
 

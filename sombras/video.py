@@ -17,7 +17,22 @@ BUILDING_TINT = np.array([176, 128, 88], dtype=np.float32)
 SHADOW_FACTOR = 0.45   # brightness multiplier of fully shadowed pixels
 SHADOW_OPACITY = 1.0   # shadow strength: 1 = full, <1 blends toward lit color
 SHADOW_FEATHER_PX = 1.0  # soft shadow edge radius, in grid pixels
+NO_BEAM_COLOR = np.array([110, 110, 115], dtype=np.float32)
 NIGHT_COLOR = np.array([24, 28, 44], dtype=np.float32)
+# incidence-angle colormap stops (deg): perpendicular -> grazing
+INC_STOPS = [0.0, 45.0, 90.0]
+INC_COLORS = np.array([[70, 200, 90], [235, 210, 70], [215, 60, 45]],
+                      dtype=np.float32)
+
+
+def _fit_font(draw: ImageDraw.ImageDraw, text: str,
+              max_w: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
+    """Largest font size (18 down to 10) whose rendering fits max_w."""
+    for size in (18, 16, 14, 12, 10):
+        f = _font(size)
+        if draw.textlength(text, font=f) <= max_w:
+            return f
+    return _font(10)
 
 
 def _font(size: int = 18) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
@@ -30,11 +45,17 @@ def _font(size: int = 18) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
         return ImageFont.load_default()
 
 
-def _hillshade(dsm: np.ndarray, dtm: np.ndarray) -> np.ndarray:
+def _surface_normals(dsm: np.ndarray, dtm: np.ndarray) -> np.ndarray:
+    """Unit surface normals per cell in (E, N, up) coords, from DSM gradient."""
     z = np.where(np.isnan(dsm), dtm, dsm)
     gy, gx = np.gradient(z)
     normal = np.stack([-gx, -gy, np.ones_like(z)], axis=-1)
     normal /= np.linalg.norm(normal, axis=-1, keepdims=True)
+    return normal
+
+
+def _hillshade(dsm: np.ndarray, dtm: np.ndarray) -> np.ndarray:
+    normal = _surface_normals(dsm, dtm)
     # light from NW, 45 deg: direction toward light = (sin la, cos la) in (E, N)
     la = math.radians(315)
     alt = math.radians(45)
@@ -43,6 +64,24 @@ def _hillshade(dsm: np.ndarray, dtm: np.ndarray) -> np.ndarray:
                       math.sin(alt)])
     shade = np.clip((normal @ light), 0, 1)
     return shade
+
+
+def _sun_vector(az_deg: float, alt_deg: float) -> np.ndarray:
+    """Unit direction toward the sun in (E, N, up) coords."""
+    a = math.radians(az_deg)
+    e = math.radians(alt_deg)
+    return np.array([math.sin(a) * math.cos(e),
+                     math.cos(a) * math.cos(e),
+                     math.sin(e)], dtype=np.float32)
+
+
+def _incidence_rgb(aoi: np.ndarray) -> np.ndarray:
+    """RGB per pixel for a sun incidence angle map (deg; >90 = no beam)."""
+    rgb = np.empty(aoi.shape + (3,), dtype=np.float32)
+    for c in range(3):
+        rgb[..., c] = np.interp(aoi, INC_STOPS, INC_COLORS[:, c])
+    rgb[aoi > 90.0] = NO_BEAM_COLOR
+    return rgb
 
 
 def _base_image(z: np.ndarray, shade: np.ndarray, res: float) -> np.ndarray:
@@ -110,7 +149,8 @@ def render_video(grid: dict, bmask: np.ndarray, times: pd.DatetimeIndex,
                  solpos: pd.DataFrame, masks: list[np.ndarray] | None,
                  shadow_fn, out_path: Path, fps: int = 10,
                  label: str = "", codec: str = "h264",
-                 outline_poly: list[tuple[float, float]] | None = None) -> None:
+                 outline_poly: list[tuple[float, float]] | None = None,
+                 show_incidence: bool = False) -> None:
     """Encode one frame per timestep. shadow_fn(az, alt) -> bool mask."""
     from .progress import Progress, done, step
 
@@ -123,12 +163,14 @@ def render_video(grid: dict, bmask: np.ndarray, times: pd.DatetimeIndex,
     scale = max(1, math.ceil(MIN_MAP_PX / max(W, H)))
     out_w, out_h = W * scale, H * scale
     res = grid["res"]
-    shade = _hillshade(grid["dsm"], grid["dtm"])
+    shade = _hillshade(grid["dsm"], grid["dtm"])[:H, :W]
+    normals = _surface_normals(grid["dsm"], grid["dtm"])[:H, :W]
     base = _base_image(z, shade, res)
     building_px = grid["height"][:H, :W] > 2.5
     base[building_px] = _building_tint(
         grid["height"][:H, :W][building_px], shade[building_px]
     )
+    bmask_t = bmask[:H, :W]
     if outline_poly is not None:
         px = [((e - grid["x0"]) / res, (n - grid["y0"]) / res)
               for e, n in outline_poly]
@@ -136,7 +178,6 @@ def render_video(grid: dict, bmask: np.ndarray, times: pd.DatetimeIndex,
     else:
         outline = _outline_mask(bmask)[:H, :W]
     base = base[:H, :W]
-    font = _font(18)
     roof_color = np.array([30, 200, 255], dtype=np.float32)
 
     n = len(times)
@@ -161,6 +202,15 @@ def render_video(grid: dict, bmask: np.ndarray, times: pd.DatetimeIndex,
         az = float(solpos["azimuth"].iloc[idx])
         mask = shadow_fn(az, alt)[:H, :W]
         frame = base.copy()
+        inc_txt = ""
+        if show_incidence and alt > 0:
+            aoi = np.degrees(np.arccos(np.clip(normals @ _sun_vector(az, alt),
+                                               -1.0, 1.0)))
+            sunlit = building_px & ~mask
+            frame[sunlit] = _incidence_rgb(aoi[sunlit])
+            vals = aoi[bmask_t & ~mask & (aoi <= 90.0)]
+            inc_txt = (f"  inc {vals.mean():5.1f}°" if vals.size
+                       else "  inc    —")
         alpha = _shadow_alpha(mask)
         frame *= (1.0 - alpha * (1.0 - SHADOW_FACTOR))[..., None]
         if alt <= 0:
@@ -175,9 +225,10 @@ def render_video(grid: dict, bmask: np.ndarray, times: pd.DatetimeIndex,
         img = Image.fromarray(canvas)
         draw = ImageDraw.Draw(img)
         stamp = t.strftime("%Y-%m-%d %H:%M")
-        info = f"  sun alt {alt:5.1f}°  az {az:5.1f}°"
-        draw.text((8, out_h + 7), stamp + info + ("  " + label if label else ""),
-                  fill=(240, 240, 240), font=font)
+        info = f"  sun alt {alt:5.1f}°  az {az:5.1f}°" + inc_txt
+        text = stamp + info + ("  " + label if label else "")
+        font = _fit_font(draw, text, out_w - 16)
+        draw.text((8, out_h + 7), text, fill=(240, 240, 240), font=font)
         proc.stdin.write(img.tobytes())
         prog.update(idx + 1)
     prog.finish()
