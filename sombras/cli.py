@@ -1,20 +1,31 @@
 """sombras CLI."""
 
 import argparse
+import os
 import sys
 from pathlib import Path
 
 from .config import DEFAULT_RADIUS_M
 
+ENV_LAT = "SOMBRA_LAT"
+ENV_LONG = "SOMBRA_LONG"
 
-def _default_location() -> tuple[float, float]:
-    csv = Path("location.csv")
-    lines = csv.read_text().strip().splitlines()
-    header = lines[0].split(",")
-    lat_i = header.index("lat") if "lat" in header else 0
-    lon_i = header.index("long") if "long" in header else 1
-    lat, lon = lines[1].split(",")[lat_i], lines[1].split(",")[lon_i]
-    return float(lat), float(lon)
+
+def _coords(args: argparse.Namespace) -> tuple[float, float]:
+    lat = args.lat if args.lat is not None else os.environ.get(ENV_LAT)
+    lon = args.long if args.long is not None else os.environ.get(ENV_LONG)
+    if lat is None or lon is None:
+        raise SystemExit(
+            "Coordinates required. Pass --lat <lat> --long <long> (WGS84 "
+            "decimal degrees, longitude negative in Spain) or set env vars "
+            f"{ENV_LAT} and {ENV_LONG}."
+        )
+    try:
+        return float(lat), float(lon)
+    except ValueError as ex:
+        raise SystemExit(
+            f"Invalid coordinates ({lat!r}, {lon!r}): must be decimal degrees."
+        ) from ex
 
 
 def cmd_fetch(args: argparse.Namespace) -> int:
@@ -124,25 +135,32 @@ def cmd_yield(args: argparse.Namespace) -> int:
     return 0
 
 
-def _coords(args: argparse.Namespace) -> tuple[float, float]:
-    if args.lat is not None and args.long is not None:
-        return args.lat, args.long
-    lat, lon = _default_location()
-    return lat, args.long if args.long is not None else lon
-
-
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="sombras", description="PNOA LiDAR shadow study")
-    p.add_argument("--lat", type=float, default=None, help="latitude (default: location.csv)")
-    p.add_argument("--long", type=float, default=None, help="longitude (default: location.csv)")
-    p.add_argument("--radius", type=float, default=DEFAULT_RADIUS_M, help="study radius in meters")
+    # shared flags accepted before or after the subcommand
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--lat", type=float, default=argparse.SUPPRESS,
+                        help="latitude, WGS84 decimal degrees (or env "
+                             f"{ENV_LAT})")
+    common.add_argument("--long", type=float, default=argparse.SUPPRESS,
+                        help="longitude, WGS84 decimal degrees (or env "
+                             f"{ENV_LONG})")
+    common.add_argument("--radius", type=float, default=argparse.SUPPRESS,
+                        help="study radius in meters")
+
+    p = argparse.ArgumentParser(prog="sombras", parents=[common],
+                                description="PNOA LiDAR shadow study")
+    p.set_defaults(lat=None, long=None, radius=DEFAULT_RADIUS_M)
     sub = p.add_subparsers(dest="command", required=True)
 
-    sub.add_parser("fetch", help="download PNOA LiDAR tiles into cache").set_defaults(func=cmd_fetch)
-    sub.add_parser("dsm", help="build/cached DSM summary").set_defaults(func=cmd_dsm)
-    sub.add_parser("roof", help="segment building of interest, fit roof planes").set_defaults(func=cmd_roof)
+    sub.add_parser("fetch", parents=[common],
+                   help="download PNOA LiDAR tiles into cache").set_defaults(func=cmd_fetch)
+    sub.add_parser("dsm", parents=[common],
+                   help="build/cached DSM summary").set_defaults(func=cmd_dsm)
+    sub.add_parser("roof", parents=[common],
+                   help="segment building of interest, fit roof planes").set_defaults(func=cmd_roof)
 
-    v = sub.add_parser("video", help="render shadow simulation MP4")
+    v = sub.add_parser("video", parents=[common],
+                       help="render shadow simulation MP4")
     g = v.add_mutually_exclusive_group(required=True)
     g.add_argument("--date", help="single day, YYYY-MM-DD")
     g.add_argument("--year", type=int, help="all days of a year")
@@ -151,7 +169,8 @@ def build_parser() -> argparse.ArgumentParser:
     v.add_argument("--res", type=float, default=None, help="grid resolution override (m)")
     v.set_defaults(func=cmd_video)
 
-    y = sub.add_parser("yield", help="annual/monthly insolation summary (no video)")
+    y = sub.add_parser("yield", parents=[common],
+                       help="annual/monthly insolation summary (no video)")
     yg = y.add_mutually_exclusive_group(required=True)
     yg.add_argument("--date", help="single day, YYYY-MM-DD")
     yg.add_argument("--year", type=int, help="full year")

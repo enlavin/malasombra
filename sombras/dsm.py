@@ -1,5 +1,6 @@
 """Digital surface/terrain model from PNOA LiDAR tiles."""
 
+import hashlib
 from pathlib import Path
 
 import numpy as np
@@ -7,6 +8,19 @@ from scipy import ndimage
 
 RES = 0.5  # m
 LAS_GROUND = 2
+
+
+def tiles_signature(laz_paths: list[Path]) -> str:
+    """Short hash of tile names, sizes and mtimes: changes when data changes."""
+    h = hashlib.sha256()
+    for p in sorted(laz_paths):
+        st = p.stat()
+        h.update(f"{p.name}:{st.st_size}:{int(st.st_mtime)}".encode())
+    return h.hexdigest()[:12]
+
+
+def _loc_tag(lat: float, lon: float) -> str:
+    return f"{lat:.7f}_{lon:.7f}"
 
 
 def build_dsm(laz_paths: list, lat: float, lon: float, radius_m: float,
@@ -132,24 +146,52 @@ def _fill_nan(a: np.ndarray) -> np.ndarray:
     return a[idx[0], idx[1]]
 
 
-def cache_path(radius_m: float) -> Path:
+def _validate_cache(data, exp: dict, sig: str) -> bool:
+    """True only if the stored grid matches location/radius/res and tile data."""
+    try:
+        if str(data["tiles_sig"]) != sig:
+            return False
+        for k in ("x0", "y0", "res", "radius"):
+            if abs(float(data[k]) - exp[k]) > 1e-2:
+                return False
+        return True
+    except Exception:
+        return False
+
+
+def dsm_cache_path(laz_paths: list, lat: float, lon: float, radius_m: float,
+                   res: float) -> Path:
     from .config import DSM_DIR
 
     DSM_DIR.mkdir(parents=True, exist_ok=True)
-    return DSM_DIR / f"dsm_r{int(radius_m)}_res{RES}.npz"
+    sig = tiles_signature(laz_paths)
+    return DSM_DIR / (
+        f"dsm_{_loc_tag(lat, lon)}_r{radius_m:g}_res{res:g}_{sig}.npz"
+    )
 
 
-def load_or_build(laz_paths: list, lat: float, lon: float, radius_m: float) -> dict:
+def load_or_build(laz_paths: list, lat: float, lon: float, radius_m: float,
+                  res: float = RES) -> dict:
+    from .geo import to_utm
     from .progress import done, step
 
-    path = cache_path(radius_m)
+    sig = tiles_signature(laz_paths)
+    path = dsm_cache_path(laz_paths, lat, lon, radius_m, res)
+    e, n = to_utm(lat, lon)
+    exp = {"x0": e - radius_m, "y0": n - radius_m,
+           "res": res, "radius": radius_m}
     if path.exists():
         step(f"Loading cached DSM ({path.name})")
-        data = np.load(path)
-        done(f"grid {data['dsm'].shape[1]}x{data['dsm'].shape[0]} @ {float(data['res'])} m")
-        return {k: data[k] for k in data.files}
-    grid = build_dsm(laz_paths, lat, lon, radius_m)
-    step(f"Caching DSM -> {path}")
+        data = np.load(path, allow_pickle=False)
+        if _validate_cache(data, exp, sig):
+            done(f"grid {data['dsm'].shape[1]}x{data['dsm'].shape[0]} "
+                 f"@ {float(data['res'])} m — validated")
+            return {k: data[k] for k in data.files}
+        step("Cached DSM is stale or for another location/radius — rebuilding")
+        data.close()
+    grid = build_dsm(laz_paths, lat, lon, radius_m, res)
+    grid["tiles_sig"] = sig
+    step(f"Caching DSM -> {path.name}")
     np.savez_compressed(path, **grid)
     done(f"{path.stat().st_size / 1e6:.1f} MB")
     return grid

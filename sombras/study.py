@@ -26,16 +26,35 @@ from .shadow import (
 class Study:
     def __init__(self, lat: float, lon: float, radius_m: float,
                  res: float | None = None):
+        from .fetch import tile_bounds
+        from .progress import step
+
         self.lat = lat
         self.lon = lon
         self.radius = radius_m
-        laz = sorted(Path.home().glob(
+        candidates = sorted(Path.home().glob(
             ".cache/sombras/pnoa/PNOA_*NPC*.LAZ"))
-        if not laz:
+        if not candidates:
             raise SystemExit("No LiDAR tiles cached. Run `sombras fetch` first.")
-        from .progress import step
-
-        step(f"Loading DSM from {len(laz)} cached tile(s)")
+        # keep only tiles whose 1 km footprint intersects the study bbox
+        e, n = to_utm(lat, lon)
+        bbox = (e - radius_m, e + radius_m, n - radius_m, n + radius_m)
+        laz = []
+        for p in candidates:
+            b = tile_bounds(p.name)
+            if b and b[0] < bbox[1] and bbox[0] < b[1] \
+                    and b[2] < bbox[3] and bbox[2] < b[3]:
+                laz.append(p)
+        if not laz:
+            raise SystemExit(
+                f"No cached tile intersects the study bbox. Run "
+                f"`sombras fetch --lat {lat} --long {lon} --radius {radius_m:g}`."
+            )
+        self._laz = laz
+        skipped = len(candidates) - len(laz)
+        extra = f" ({skipped} unrelated skipped)" if skipped else ""
+        step(f"{len(laz)} tile(s) intersect the study area{extra}")
+        self._warn_if_not_covered(bbox, laz)
         self.grid = load_or_build(laz, lat, lon, radius_m)
         if res is not None and res != self.grid["res"]:
             step(f"Regridding to {res} m for faster rendering")
@@ -48,6 +67,32 @@ class Study:
         self.altitude_m = float(np.nanmedian(z))
         self.loc = location(lat, lon, self.altitude_m)
 
+    @staticmethod
+    def _warn_if_not_covered(bbox: tuple[float, float, float, float],
+                             laz: list[Path]) -> None:
+        """Warn when parts of the bbox lie outside all cached tiles."""
+        from .fetch import tile_bounds
+
+        e0, e1, n0, n1 = bbox
+        probes = [(e0, n0), (e1, n0), (e0, n1), (e1, n1),
+                  ((e0 + e1) / 2, n0), ((e0 + e1) / 2, n1),
+                  (e0, (n0 + n1) / 2), (e1, (n0 + n1) / 2)]
+        missing = []
+        for pe, pn in probes:
+            if not any(
+                b and b[0] <= pe < b[1] and b[2] <= pn < b[3]
+                for b in (tile_bounds(p.name) for p in laz)
+            ):
+                missing.append((pe, pn))
+        if missing:
+            print(
+                "WARNING: study bbox extends beyond cached tile coverage "
+                f"(e.g. E {missing[0][0]:.0f} N {missing[0][1]:.0f}); areas "
+                "outside coverage are treated as flat ground. Run "
+                "`sombras fetch` with a larger --radius to cover them.",
+                flush=True,
+            )
+
     # ---- day mode: exact per-frame casting
     def shadow_fn_day(self):
         grid = self.grid
@@ -59,20 +104,38 @@ class Study:
 
     # ---- year mode: cached horizon map
     def shadow_fn_year(self):
+        from .dsm import _loc_tag, tiles_signature
         from .progress import done, step
 
-        hor_path = DSM_DIR / f"horizon_r{int(self.radius)}_res{self.grid['res']}.npz"
+        sig = tiles_signature(self._laz)
+        hor_path = DSM_DIR / (
+            f"horizon_{_loc_tag(self.lat, self.lon)}"
+            f"_r{self.radius:g}_res{self.grid['res']:g}_{sig}.npz"
+        )
+        exp = {"x0": self.grid["x0"], "y0": self.grid["y0"],
+               "res": self.grid["res"], "radius": self.grid["radius"]}
+        hor = None
         if hor_path.exists():
-            step("Loading cached horizon map")
-            hor = np.load(hor_path)["hor"]
-        else:
+            step(f"Loading cached horizon map ({hor_path.name})")
+            data = np.load(hor_path, allow_pickle=False)
+            from .dsm import _validate_cache
+
+            if _validate_cache(data, exp, sig):
+                hor = data["hor"]
+            else:
+                step("Cached horizon map is stale or for another "
+                     "location/radius — recomputing")
+                data.close()
+        if hor is None:
             step(f"Computing horizon map ({HORIZON_SECTOR_DEG:.0f}° sectors, "
                  f"one-time)")
             hor = horizon_map(self.grid["dsm"], self.grid["dtm"],
                               self.grid["res"], HORIZON_SECTOR_DEG)
             DSM_DIR.mkdir(parents=True, exist_ok=True)
-            np.savez_compressed(hor_path, hor=hor)
+            np.savez_compressed(hor_path, hor=hor, tiles_sig=sig, **exp)
+            done(f"cached -> {hor_path.name}")
         done(f"horizon map: {hor.shape[0]} sectors x {hor.shape[1]}x{hor.shape[2]} cells")
+        self._horizon = hor
         sd = HORIZON_SECTOR_DEG
 
         def fn(az: float, alt: float) -> np.ndarray:
@@ -91,8 +154,7 @@ class Study:
         """Annual insolation on the study roof with shading, per plane."""
         cs = clearsky_irradiance(self.loc, times)
         shadow_fn = self.shadow_fn_year()
-        hor_path = DSM_DIR / f"horizon_r{int(self.radius)}_res{self.grid['res']}.npz"
-        hor = np.load(hor_path)["hor"]
+        hor = self._horizon
         svf = sky_view_factor(hor, self.roof["mask"])
         hours = step_min / 60.0
         rows = []
