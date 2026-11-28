@@ -139,25 +139,23 @@ def download_tile(sec: str, dest: Path) -> bool:
             from .progress import Progress
 
             prog = Progress(None, "download")
-            err: list[str] = []
             part = dest.with_suffix(dest.suffix + ".part")
 
-            def save() -> None:
-                try:
-                    dl.save_as(str(part))
-                except Exception as ex:  # noqa: BLE001
-                    err.append(str(ex))
+            def watch() -> None:
+                while not done_[0]:
+                    if part.exists():
+                        prog.update(part.stat().st_size)
+                    time.sleep(1.0)
 
-            t = threading.Thread(target=save)
+            done_ = [False]
+            t = threading.Thread(target=watch)
             t.start()
-            while t.is_alive():
-                if part.exists():
-                    prog.update(part.stat().st_size)
-                time.sleep(1.0)
+            try:
+                dl.save_as(str(part))
+            finally:
+                done_[0] = True
+                t.join()
             prog.finish()
-            if err:
-                part.unlink(missing_ok=True)
-                raise RuntimeError(err[0])
             part.replace(dest)
             ok = True
         except PWTimeout:
