@@ -86,7 +86,7 @@ def cmd_video(args: argparse.Namespace) -> int:
              f"({args.step_min} min apart, Europe/Madrid)")
         render_video(st.grid, st.roof["mask"], times, sp, None, fn,
                      OUT_DIR / name, fps=args.fps,
-                     label=f"r={int(args.radius)}m")
+                     label=f"r={int(args.radius)}m", codec=args.codec)
     else:
         times, sp = st.times_solpos(date=None, year=args.year,
                                     step_min=args.step_min)
@@ -98,7 +98,7 @@ def cmd_video(args: argparse.Namespace) -> int:
              f"({args.step_min} min apart, Europe/Madrid)")
         render_video(st.grid, st.roof["mask"], times, sp, None, fn,
                      OUT_DIR / name, fps=args.fps,
-                     label=f"r={int(args.radius)}m")
+                     label=f"r={int(args.radius)}m", codec=args.codec)
         print("Computing annual yield summary ...")
         summ = st.yield_summary(times, sp, args.step_min)
         print(f"sky view factor (roof): {summ['svf_mean']}")
@@ -149,7 +149,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = argparse.ArgumentParser(prog="sombras", parents=[common],
                                 description="PNOA LiDAR shadow study")
-    p.set_defaults(lat=None, long=None, radius=DEFAULT_RADIUS_M)
+    # NOTE: do not set_defaults() lat/long/radius here. It mutates the shared
+    # action objects from `common` (default=SUPPRESS -> real default), and the
+    # subparser would then fill None into its namespace and clobber values
+    # given before the subcommand on copy-back. Defaults are applied in main().
     sub = p.add_subparsers(dest="command", required=True)
 
     sub.add_parser("fetch", parents=[common],
@@ -167,6 +170,8 @@ def build_parser() -> argparse.ArgumentParser:
     v.add_argument("--step-min", type=int, default=60, help="minutes between frames")
     v.add_argument("--fps", type=int, default=10, help="video fps")
     v.add_argument("--res", type=float, default=None, help="grid resolution override (m)")
+    v.add_argument("--codec", default="h264", choices=["h264", "mpeg4", "vp9"],
+                   help="video codec (mpeg4/vp9 for players without H.264)")
     v.set_defaults(func=cmd_video)
 
     y = sub.add_parser("yield", parents=[common],
@@ -182,6 +187,13 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main() -> int:
     args = build_parser().parse_args()
+    # SUPPRESS defaults leave shared flags absent when not given
+    if not hasattr(args, "lat"):
+        args.lat = None
+    if not hasattr(args, "long"):
+        args.long = None
+    if not hasattr(args, "radius"):
+        args.radius = DEFAULT_RADIUS_M
     return args.func(args)
 
 
