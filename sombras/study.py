@@ -14,6 +14,7 @@ from .shadow import (
     clearsky_irradiance,
     horizon_map,
     location,
+    parse_hour_range,
     poa_on_plane,
     shadow_from_horizon,
     shadow_shift,
@@ -145,10 +146,15 @@ class Study:
         return fn
 
     def times_solpos(self, date: str | None, year: int | None,
-                     step_min: int, month: int | None = None,
+                     step_min: int, months: list[int] | None = None,
                      hour: str | None = None):
         if hour is not None:
-            times = solar_times_fixed_hour(year=year, month=month, hour=hour)
+            if date is not None:
+                times = solar_times(date=date, step_min=step_min,
+                                    hours=parse_hour_range(hour))
+            else:
+                times = solar_times_fixed_hour(year=year, months=months,
+                                               hour=hour)
         else:
             times = solar_times(year=year, date=date, step_min=step_min)
         sp = solar_positions(self.loc, times)

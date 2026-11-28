@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 from .config import DEFAULT_RADIUS_M
+from .shadow import parse_month_range
 
 ENV_LAT = "SOMBRA_LAT"
 ENV_LONG = "SOMBRA_LONG"
@@ -78,31 +79,46 @@ def cmd_video(args: argparse.Namespace) -> int:
     st = Study(lat, lon, args.radius, res=res)
     from .progress import step
 
+    if args.month and args.date:
+        raise SystemExit("--month cannot be combined with --date")
     if args.month and not args.hour:
-        raise SystemExit("--month requires --hour HH[:MM]")
-    if args.hour and not (args.month or args.year):
-        raise SystemExit("--hour requires --month and/or --year")
+        raise SystemExit("--month requires --hour HH[:MM] or HH-HH")
+    if args.hour and not (args.date or args.month or args.year):
+        raise SystemExit("--hour requires --date, --month and/or --year")
     if not (args.date or args.year or args.month):
         raise SystemExit("one of --date, --year, or --month (with --hour) "
                          "is required")
 
     if args.hour:
-        year = args.year if args.year else datetime.date.today().year
-        times, sp = st.times_solpos(date=None, year=year,
-                                    step_min=args.step_min,
-                                    month=args.month, hour=args.hour)
-        fn = st.shadow_fn_year()
-        scope = (f"{year}-{args.month:02d}" if args.month else str(year))
-        name = (f"shadow_{scope}_h{args.hour.replace(':', '')}"
-                f"_r{int(args.radius)}.mp4")
-        step(f"Solar positions: {len(times)} daily frames at "
-             f"{args.hour} (Europe/Madrid)")
+        hr = args.hour.replace(":", "")
+        months = parse_month_range(args.month) if args.month else None
+        if args.date:
+            times, sp = st.times_solpos(date=args.date, year=None,
+                                        step_min=args.step_min,
+                                        hour=args.hour)
+            fn = st.shadow_fn_day()
+            scope = args.date
+        else:
+            year = args.year if args.year else datetime.date.today().year
+            times, sp = st.times_solpos(date=None, year=year,
+                                        step_min=args.step_min,
+                                        months=months, hour=args.hour)
+            fn = st.shadow_fn_year()
+            if months is None:
+                scope = str(year)
+            elif len(months) == 1:
+                scope = f"{year}-{months[0]:02d}"
+            else:
+                scope = f"{year}_m{months[0]:02d}-{months[-1]:02d}"
+        step(f"Solar positions: {len(times)} frames at {args.hour} "
+             "(Europe/Madrid)")
         alts = sp["apparent_elevation"].to_numpy()
         if float(alts.max()) <= 0:
             step("WARNING: sun is below the horizon at this hour on every "
-                 "day — the video will be all night frames")
+                 "frame — the video will be all night frames")
         render_video(st.grid, st.roof["mask"], times, sp, None, fn,
-                     OUT_DIR / name, fps=args.fps,
+                     OUT_DIR / f"shadow_{scope}_h{hr}_r{int(args.radius)}.mp4",
+                     fps=args.fps,
                      label=f"r={int(args.radius)}m h={args.hour}",
                      codec=args.codec)
         return 0
@@ -195,12 +211,12 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--date", help="single day, YYYY-MM-DD")
     g.add_argument("--year", type=int, help="all days of a year, or with "
                                             "--hour one frame per day")
-    v.add_argument("--month", type=int, help="month 1-12; requires --hour; "
-                                             "combine with --year to pick "
-                                             "the year (default: current)")
-    v.add_argument("--hour", help="fixed local time HH or HH:MM; combine "
-                                  "with --month and/or --year for one frame "
-                                  "per day")
+    v.add_argument("--month", help="month M or range M-N (1-12); requires "
+                                   "--hour; combine with --year to pick the "
+                                   "year (default: current)")
+    v.add_argument("--hour", help="fixed local time HH[:MM] or range HH-HH; "
+                                  "combine with --date, --month and/or "
+                                  "--year")
     v.add_argument("--step-min", type=int, default=60, help="minutes between frames")
     v.add_argument("--fps", type=int, default=10, help="video fps")
     v.add_argument("--res", type=float, default=None, help="grid resolution override (m)")

@@ -19,40 +19,90 @@ def location(lat: float, lon: float, altitude: float) -> Location:
 
 
 def solar_times(year: int | None = None, date: str | None = None,
-                step_min: int = 60) -> pd.DatetimeIndex:
+                step_min: int = 60,
+                hours: list[tuple[int, int]] | None = None) -> pd.DatetimeIndex:
     if date:
-        start = f"{date} 00:00"
-        end = f"{date} 23:59"
+        if hours:
+            ha, ma = hours[0]
+            hb, mb = hours[-1]
+            end_min = 59 if mb == 0 else mb
+            start = f"{date} {ha:02d}:{ma:02d}"
+            end = f"{date} {hb:02d}:{end_min:02d}"
+        else:
+            start = f"{date} 00:00"
+            end = f"{date} 23:59"
     else:
         start = f"{year}-01-01 00:00"
         end = f"{year}-12-31 23:59"
     return pd.date_range(start, end, freq=f"{step_min}min", tz=TZ)
 
 
-def solar_times_fixed_hour(
-    year: int | None = None, month: int | None = None, hour: str = "12:00"
-) -> pd.DatetimeIndex:
-    """Daily timestamps at one fixed local time, for a month or a year."""
-    parts = hour.split(":")
+def _parse_clock(s: str, what: str) -> tuple[int, int]:
+    parts = s.split(":")
     if len(parts) > 2 or not all(p.isdigit() for p in parts):
-        raise SystemExit(f"Invalid --hour {hour!r}: use HH or HH:MM (e.g. 15)")
-    if len(parts) == 1:
-        hh, mm = int(parts[0]), 0
-    else:
-        hh, mm = int(parts[0]), int(parts[1])
+        raise SystemExit(f"Invalid {what} {s!r}: use HH or HH:MM")
+    hh = int(parts[0])
+    mm = int(parts[1]) if len(parts) == 2 else 0
     if not (0 <= hh <= 23 and 0 <= mm <= 59):
-        raise SystemExit(f"Invalid --hour {hour!r}: use HH or HH:MM (e.g. 15)")
+        raise SystemExit(f"Invalid {what} {s!r}: use HH or HH:MM")
+    return hh, mm
+
+
+def parse_hour_range(hour: str) -> list[tuple[int, int]]:
+    """Parse '15' or '13-17' into a list of (hour, minute) pairs."""
+    if "-" in hour:
+        a, b = hour.split("-", 1)
+        ha, ma = _parse_clock(a, "--hour")
+        hb, mb = _parse_clock(b, "--hour")
+        if hb < ha:
+            raise SystemExit(f"--hour range {hour!r} must be ascending")
+        if ma != mb:
+            raise SystemExit(f"--hour range {hour!r} endpoints must share "
+                             "minutes")
+        return [(h, ma) for h in range(ha, hb + 1)]
+    return [_parse_clock(hour, "--hour")]
+
+
+def parse_month_range(month: str) -> list[int]:
+    """Parse '3' or '3-6' into a list of month numbers."""
+    if "-" in month:
+        a, b = month.split("-", 1)
+        if not (a.isdigit() and b.isdigit()):
+            raise SystemExit(f"Invalid --month {month!r}: use M or M-N (1-12)")
+        ma, mb = int(a), int(b)
+        if not (1 <= ma <= 12 and 1 <= mb <= 12):
+            raise SystemExit(f"Invalid --month {month!r}: months are 1-12")
+        if mb < ma:
+            raise SystemExit(f"--month range {month!r} must be ascending")
+        return list(range(ma, mb + 1))
+    if not month.isdigit() or not (1 <= int(month) <= 12):
+        raise SystemExit(f"Invalid --month {month!r}: use M or M-N (1-12)")
+    return [int(month)]
+
+
+def solar_times_fixed_hour(year: int | None = None,
+                           months: list[int] | None = None,
+                           hour: str = "12:00") -> pd.DatetimeIndex:
+    """Timestamps at fixed hour(s) for each day of month(s) or a year."""
+    hours = parse_hour_range(hour)
+    if months is None:
+        months = list(range(1, 13))
     if year is None:
-        if month is None:
-            raise SystemExit("--year is required with --hour (annual mode)")
         year = pd.Timestamp.today().year
-    if month is None:
-        start, end = f"{year}-01-01", f"{year}-12-31"
+    day_parts = []
+    for m in months:
+        last = calendar.monthrange(year, m)[1]
+        day_parts.append(pd.date_range(f"{year}-{m:02d}-01",
+                                       f"{year}-{m:02d}-{last:02d}",
+                                       freq="D"))
+    if len(day_parts) == 1:
+        days = day_parts[0]
     else:
-        last = calendar.monthrange(year, month)[1]
-        start, end = f"{year}-{month:02d}-01", f"{year}-{month:02d}-{last:02d}"
-    days = pd.date_range(start, end, freq="D")
-    times = days + pd.Timedelta(hours=hh, minutes=mm)
+        days = pd.DatetimeIndex(
+            np.concatenate([dp.values for dp in day_parts]))
+    stamps = [days + pd.Timedelta(hours=h, minutes=mm) for h, mm in hours]
+    times = pd.DatetimeIndex(np.concatenate([s.values for s in stamps]))
+    times = times.sort_values()
     try:
         return times.tz_localize(TZ)
     except pytz.exceptions.AmbiguousTimeError:
