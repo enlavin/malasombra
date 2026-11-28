@@ -1,0 +1,139 @@
+"""Study orchestration: grid + roof + shadow strategies, yield summary."""
+
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+from .config import DSM_DIR
+from .dsm import load_or_build
+from .geo import to_utm
+from .roof import find_building
+from .shadow import (
+    HORIZON_SECTOR_DEG,
+    clearsky_irradiance,
+    horizon_map,
+    location,
+    poa_on_plane,
+    shadow_from_horizon,
+    shadow_shift,
+    sky_view_factor,
+    solar_positions,
+    solar_times,
+)
+
+
+class Study:
+    def __init__(self, lat: float, lon: float, radius_m: float,
+                 res: float | None = None):
+        self.lat = lat
+        self.lon = lon
+        self.radius = radius_m
+        laz = sorted(Path.home().glob(
+            ".cache/sombras/pnoa/PNOA_*NPC*.LAZ"))
+        if not laz:
+            raise SystemExit("No LiDAR tiles cached. Run `sombras fetch` first.")
+        self.grid = load_or_build(laz, lat, lon, radius_m)
+        if res is not None and res != self.grid["res"]:
+            self.grid = _regrid(self.grid, res)
+        self.roof = find_building(self.grid)
+        e, n = to_utm(lat, lon)
+        z = np.where(np.isnan(self.grid["dsm"]), self.grid["dtm"],
+                     self.grid["dsm"])
+        self.altitude_m = float(np.nanmedian(z))
+        self.loc = location(lat, lon, self.altitude_m)
+
+    # ---- day mode: exact per-frame casting
+    def shadow_fn_day(self):
+        grid = self.grid
+
+        def fn(az: float, alt: float) -> np.ndarray:
+            return shadow_shift(grid["dsm"], grid["dtm"], az, alt, grid["res"])
+
+        return fn
+
+    # ---- year mode: cached horizon map
+    def shadow_fn_year(self):
+        hor_path = DSM_DIR / f"horizon_r{int(self.radius)}_res{self.grid['res']}.npz"
+        if hor_path.exists():
+            hor = np.load(hor_path)["hor"]
+        else:
+            print("Computing horizon map (one-time) ...")
+            hor = horizon_map(self.grid["dsm"], self.grid["dtm"],
+                              self.grid["res"], HORIZON_SECTOR_DEG)
+            DSM_DIR.mkdir(parents=True, exist_ok=True)
+            np.savez_compressed(hor_path, hor=hor)
+        sd = HORIZON_SECTOR_DEG
+
+        def fn(az: float, alt: float) -> np.ndarray:
+            return shadow_from_horizon(hor, sd, az, alt)
+
+        return fn
+
+    def times_solpos(self, date: str | None, year: int | None,
+                     step_min: int):
+        times = solar_times(year=year, date=date, step_min=step_min)
+        sp = solar_positions(self.loc, times)
+        return times, sp
+
+    def yield_summary(self, times: pd.DatetimeIndex, sp: pd.DataFrame,
+                      step_min: int) -> dict:
+        """Annual insolation on the study roof with shading, per plane."""
+        cs = clearsky_irradiance(self.loc, times)
+        shadow_fn = self.shadow_fn_year()
+        hor_path = DSM_DIR / f"horizon_r{int(self.radius)}_res{self.grid['res']}.npz"
+        hor = np.load(hor_path)["hor"]
+        svf = sky_view_factor(hor, self.roof["mask"])
+        hours = step_min / 60.0
+        rows = []
+        for plane in self.roof["planes"]:
+            poa = poa_on_plane(cs, sp, plane["tilt_deg"], plane["azimuth_deg"])
+            beam = np.nan_to_num(poa["poa_direct"].to_numpy())
+            diff = np.nan_to_num(poa["poa_diffuse"].to_numpy())
+            sunlit = np.zeros((len(times), int(self.roof["mask"].sum())),
+                              dtype=bool)
+            for i in range(len(times)):
+                alt = float(sp["apparent_elevation"].iloc[i])
+                if alt <= 0:
+                    continue
+                sunlit[i] = ~shadow_fn(
+                    float(sp["azimuth"].iloc[i]), alt
+                )[self.roof["mask"]]
+            frac = sunlit.mean(axis=1)
+            insol = float(np.sum(beam * frac * hours + diff * svf.mean() * hours)
+                          ) / 1000.0
+            rows.append({
+                "tilt_deg": round(plane["tilt_deg"], 1),
+                "azimuth_deg": round(plane["azimuth_deg"], 1),
+                "area_m2": round(plane["area_m2"], 1),
+                "sun_hours_day_avg": round(float((frac > 0).mean() * 24), 2),
+                "annual_insolation_kwh_m2": round(insol, 1),
+                "annual_yield_kwh_pr80": round(
+                    insol * plane["area_m2"] * 0.80, 0
+                ),
+            })
+        return {"planes": rows, "svf_mean": round(float(svf.mean()), 3)}
+
+
+def _regrid(grid: dict, res: float) -> dict:
+    """Downsample the grid to a coarser resolution (max-pool the DSM)."""
+    f = int(round(res / grid["res"]))
+    if f <= 1:
+        return grid
+    dsm = grid["dsm"]
+    dtm = grid["dtm"]
+    h, w = dsm.shape
+    hh, ww = (h // f) * f, (w // f) * f
+    d2 = dsm[:hh, :ww].reshape(hh // f, f, ww // f, f)
+    t2 = dtm[:hh, :ww].reshape(hh // f, f, ww // f, f)
+    dsm2 = np.nanmax(d2, axis=(1, 3))
+    dtm2 = np.nanmean(np.where(np.isnan(t2), np.nanmean(t2), t2), axis=(1, 3))
+    return {
+        "dsm": dsm2,
+        "dtm": dtm2,
+        "height": dsm2 - dtm2,
+        "x0": grid["x0"],
+        "y0": grid["y0"],
+        "res": res,
+        "radius": grid["radius"],
+    }

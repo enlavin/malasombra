@@ -1,0 +1,162 @@
+"""sombras CLI."""
+
+import argparse
+import sys
+from pathlib import Path
+
+from .config import DEFAULT_RADIUS_M
+
+
+def _default_location() -> tuple[float, float]:
+    csv = Path("location.csv")
+    lines = csv.read_text().strip().splitlines()
+    header = lines[0].split(",")
+    lat_i = header.index("lat") if "lat" in header else 0
+    lon_i = header.index("long") if "long" in header else 1
+    lat, lon = lines[1].split(",")[lat_i], lines[1].split(",")[lon_i]
+    return float(lat), float(lon)
+
+
+def cmd_fetch(args: argparse.Namespace) -> int:
+    from .fetch import main as fetch_main
+
+    lat, lon = _coords(args)
+    return fetch_main(lat, lon, args.radius)
+
+
+def cmd_dsm(args: argparse.Namespace) -> int:
+    from .study import Study
+
+    lat, lon = _coords(args)
+    st = Study(lat, lon, args.radius, res=getattr(args, "res", None))
+    g = st.grid
+    print(f"grid {g['dsm'].shape[1]}x{g['dsm'].shape[0]} @ {g['res']} m")
+    print(f"DTM  {g['dtm'].min():.1f}..{g['dtm'].max():.1f} m")
+    print(f"DSM  {g['dsm'].min():.1f}..{g['dsm'].max():.1f} m")
+    return 0
+
+
+def cmd_roof(args: argparse.Namespace) -> int:
+    from .roof import save_report
+    from .study import Study
+
+    lat, lon = _coords(args)
+    st = Study(lat, lon, args.radius, res=getattr(args, "res", None))
+    r = st.roof
+    print(f"building area: {r['area_m2']:.0f} m2  ({len(r['polygon_utm'])} boundary pts)")
+    for i, p in enumerate(r["planes"], 1):
+        print(
+            f"plane {i}: tilt {p['tilt_deg']:.1f} deg, azimuth "
+            f"{p['azimuth_deg']:.0f} deg, area {p['area_m2']:.0f} m2, "
+            f"height {p['mean_height_m']:.1f} m"
+        )
+    out = Path("sombras-output") / "roof.json"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    save_report(r, out)
+    print(f"report: {out}")
+    return 0
+
+
+def cmd_video(args: argparse.Namespace) -> int:
+    from .study import Study
+    from .video import OUT_DIR, render_video
+
+    lat, lon = _coords(args)
+    res = args.res
+    st = Study(lat, lon, args.radius, res=res)
+    if args.date:
+        times, sp = st.times_solpos(date=args.date, year=None,
+                                    step_min=args.step_min)
+        fn = st.shadow_fn_day()
+        name = f"shadow_{args.date}_r{int(args.radius)}.mp4"
+        render_video(st.grid, st.roof["mask"], times, sp, None, fn,
+                     OUT_DIR / name, fps=args.fps,
+                     label=f"r={int(args.radius)}m")
+    else:
+        times, sp = st.times_solpos(date=None, year=args.year,
+                                    step_min=args.step_min)
+        fn = st.shadow_fn_year()
+        name = f"shadow_{args.year}_r{int(args.radius)}.mp4"
+        render_video(st.grid, st.roof["mask"], times, sp, None, fn,
+                     OUT_DIR / name, fps=args.fps,
+                     label=f"r={int(args.radius)}m")
+        print("Computing annual yield summary ...")
+        summ = st.yield_summary(times, sp, args.step_min)
+        print(f"sky view factor (roof): {summ['svf_mean']}")
+        for row in summ["planes"]:
+            print(row)
+        import json
+
+        out = OUT_DIR / f"yield_{args.year}_r{int(args.radius)}.json"
+        out.write_text(json.dumps(summ, indent=2))
+        print(f"report: {out}")
+    return 0
+
+
+def cmd_yield(args: argparse.Namespace) -> int:
+    import json
+
+    from .study import Study
+    from .video import OUT_DIR
+
+    lat, lon = _coords(args)
+    st = Study(lat, lon, args.radius, res=getattr(args, "res", None))
+    times, sp = st.times_solpos(date=args.date, year=args.year,
+                                step_min=args.step_min)
+    summ = st.yield_summary(times, sp, args.step_min)
+    print(f"sky view factor (roof): {summ['svf_mean']}")
+    for row in summ["planes"]:
+        print(row)
+    name = (f"yield_{args.year}_r{int(args.radius)}" if args.year
+            else f"yield_{args.date}_r{int(args.radius)}")
+    out = OUT_DIR / f"{name}.json"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(summ, indent=2))
+    print(f"report: {out}")
+    return 0
+
+
+def _coords(args: argparse.Namespace) -> tuple[float, float]:
+    if args.lat is not None and args.long is not None:
+        return args.lat, args.long
+    lat, lon = _default_location()
+    return lat, args.long if args.long is not None else lon
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="sombras", description="PNOA LiDAR shadow study")
+    p.add_argument("--lat", type=float, default=None, help="latitude (default: location.csv)")
+    p.add_argument("--long", type=float, default=None, help="longitude (default: location.csv)")
+    p.add_argument("--radius", type=float, default=DEFAULT_RADIUS_M, help="study radius in meters")
+    sub = p.add_subparsers(dest="command", required=True)
+
+    sub.add_parser("fetch", help="download PNOA LiDAR tiles into cache").set_defaults(func=cmd_fetch)
+    sub.add_parser("dsm", help="build/cached DSM summary").set_defaults(func=cmd_dsm)
+    sub.add_parser("roof", help="segment building of interest, fit roof planes").set_defaults(func=cmd_roof)
+
+    v = sub.add_parser("video", help="render shadow simulation MP4")
+    g = v.add_mutually_exclusive_group(required=True)
+    g.add_argument("--date", help="single day, YYYY-MM-DD")
+    g.add_argument("--year", type=int, help="all days of a year")
+    v.add_argument("--step-min", type=int, default=60, help="minutes between frames")
+    v.add_argument("--fps", type=int, default=10, help="video fps")
+    v.add_argument("--res", type=float, default=None, help="grid resolution override (m)")
+    v.set_defaults(func=cmd_video)
+
+    y = sub.add_parser("yield", help="annual/monthly insolation summary (no video)")
+    yg = y.add_mutually_exclusive_group(required=True)
+    yg.add_argument("--date", help="single day, YYYY-MM-DD")
+    yg.add_argument("--year", type=int, help="full year")
+    y.add_argument("--step-min", type=int, default=60)
+    y.add_argument("--res", type=float, default=None, help="grid resolution override (m)")
+    y.set_defaults(func=cmd_yield)
+    return p
+
+
+def main() -> int:
+    args = build_parser().parse_args()
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
