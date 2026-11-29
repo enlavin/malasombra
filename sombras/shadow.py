@@ -2,6 +2,7 @@
 
 import calendar
 import math
+import re
 from typing import cast
 
 import numpy as np
@@ -63,37 +64,92 @@ def parse_hour_range(hour: str) -> list[tuple[int, int]]:
     return [_parse_clock(hour, "--hour")]
 
 
-def parse_month_range(month: str) -> list[int]:
-    """Parse '3' or '3-6' into a list of month numbers."""
+_YM_RE = re.compile(r"\d{4}-\d{2}")
+
+
+def _parse_year_month(s: str) -> tuple[int, int]:
+    m = _YM_RE.fullmatch(s)
+    if not m:
+        raise SystemExit(f"Invalid --month endpoint {s!r}: use YYYY-MM")
+    y, mo = int(s[:4]), int(s[5:7])
+    if not (1 <= mo <= 12):
+        raise SystemExit(f"Invalid --month {s!r}: months are 1-12")
+    if not (1900 <= y <= 2100):
+        raise SystemExit(f"Invalid --month {s!r}: year must be 1900-2100")
+    return y, mo
+
+
+def month_uses_explicit_years(month: str) -> bool:
+    return ":" in month or bool(_YM_RE.fullmatch(month))
+
+
+def parse_month_range(month: str,
+                      year: int | None = None) -> list[tuple[int, int]]:
+    """Parse a --month value into a list of (year, month) pairs.
+
+    Forms:
+      M               -> single month of `year` (default: current year)
+      M-N             -> ascending months M..N of `year` (same year)
+      YYYY-MM         -> single explicit month
+      YYYY-MM:YYYY-MM -> chronological range, may span years
+    """
+    if ":" in month:
+        a, b = month.split(":", 1)
+        ya, ma = _parse_year_month(a)
+        yb, mb = _parse_year_month(b)
+        if (yb, mb) < (ya, ma):
+            raise SystemExit(f"--month range {month!r} must be chronological")
+        months = []
+        y, m = ya, ma
+        while (y, m) <= (yb, mb):
+            months.append((y, m))
+            m += 1
+            if m > 12:
+                y, m = y + 1, 1
+        return months
+    if _YM_RE.fullmatch(month):
+        return [_parse_year_month(month)]
+    if year is None:
+        year = pd.Timestamp.today().year
     if "-" in month:
         a, b = month.split("-", 1)
+        if _YM_RE.fullmatch(a):
+            raise SystemExit(f"Invalid --month {month!r}: use "
+                             "YYYY-MM:YYYY-MM for a range across years")
         if not (a.isdigit() and b.isdigit()):
-            raise SystemExit(f"Invalid --month {month!r}: use M or M-N (1-12)")
+            raise SystemExit(f"Invalid --month {month!r}: use M, M-N, "
+                             "YYYY-MM or YYYY-MM:YYYY-MM")
         ma, mb = int(a), int(b)
         if not (1 <= ma <= 12 and 1 <= mb <= 12):
             raise SystemExit(f"Invalid --month {month!r}: months are 1-12")
         if mb < ma:
-            raise SystemExit(f"--month range {month!r} must be ascending")
-        return list(range(ma, mb + 1))
+            raise SystemExit(f"--month range {month!r} must be ascending; "
+                             "use YYYY-MM:YYYY-MM for a range across years")
+        return [(year, m) for m in range(ma, mb + 1)]
     if not month.isdigit() or not (1 <= int(month) <= 12):
-        raise SystemExit(f"Invalid --month {month!r}: use M or M-N (1-12)")
-    return [int(month)]
+        raise SystemExit(f"Invalid --month {month!r}: use M, M-N, YYYY-MM "
+                         "or YYYY-MM:YYYY-MM")
+    return [(year, int(month))]
 
 
 def solar_times_fixed_hour(year: int | None = None,
-                           months: list[int] | None = None,
+                           months: list[tuple[int, int]] | None = None,
                            hour: str = "12:00") -> pd.DatetimeIndex:
-    """Timestamps at fixed hour(s) for each day of month(s) or a year."""
+    """Timestamps at fixed hour(s) for each day of the given (year, month)s.
+
+    ``months`` may span years; ``year`` is only used when ``months`` is None
+    (all twelve months of that year).
+    """
     hours = parse_hour_range(hour)
     if months is None:
-        months = list(range(1, 13))
-    if year is None:
-        year = pd.Timestamp.today().year
+        if year is None:
+            year = pd.Timestamp.today().year
+        months = [(year, m) for m in range(1, 13)]
     day_parts = []
-    for m in months:
-        last = calendar.monthrange(year, m)[1]
-        day_parts.append(pd.date_range(f"{year}-{m:02d}-01",
-                                       f"{year}-{m:02d}-{last:02d}",
+    for y, m in months:
+        last = calendar.monthrange(y, m)[1]
+        day_parts.append(pd.date_range(f"{y}-{m:02d}-01",
+                                       f"{y}-{m:02d}-{last:02d}",
                                        freq="D"))
     if len(day_parts) == 1:
         days = day_parts[0]

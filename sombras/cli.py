@@ -8,7 +8,7 @@ from pathlib import Path
 
 from .config import DEFAULT_OUT_DIR, DEFAULT_RADIUS_M
 from .config import out_dir as resolve_out_dir
-from .shadow import parse_month_range
+from .shadow import month_uses_explicit_years, parse_month_range
 
 ENV_LAT = "SOMBRA_LAT"
 ENV_LONG = "SOMBRA_LONG"
@@ -118,6 +118,9 @@ def cmd_video(args: argparse.Namespace) -> int:
     outline = (house_polygon_utm(house) if house is not None else None)
     from .progress import step
 
+    if args.month and args.year and month_uses_explicit_years(args.month):
+        raise SystemExit("--year cannot be combined with --month given as "
+                         "YYYY-MM or YYYY-MM:YYYY-MM")
     if args.month and args.date:
         raise SystemExit("--month cannot be combined with --date")
     if args.month and not args.hour:
@@ -147,9 +150,14 @@ def cmd_video(args: argparse.Namespace) -> int:
             if months is None:
                 scope = str(year)
             elif len(months) == 1:
-                scope = f"{year}-{months[0]:02d}"
+                my, mm = months[0]
+                scope = f"{my}-{mm:02d}"
             else:
-                scope = f"{year}_m{months[0]:02d}-{months[-1]:02d}"
+                (y0, m0), (y1, m1) = months[0], months[-1]
+                if y0 == y1:
+                    scope = f"{y0}_m{m0:02d}-{m1:02d}"
+                else:
+                    scope = f"{y0}m{m0:02d}-{y1}m{m1:02d}"
         step(f"Solar positions: {len(times)} frames at {args.hour} "
              "(Europe/Madrid)")
         alts = sp["apparent_elevation"].to_numpy()
@@ -281,9 +289,11 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--date", help="single day, YYYY-MM-DD")
     g.add_argument("--year", type=int, help="all days of a year, or with "
                                             "--hour one frame per day")
-    v.add_argument("--month", help="month M or range M-N (1-12); requires "
-                                   "--hour; combine with --year to pick the "
-                                   "year (default: current)")
+    v.add_argument("--month", help="month M or ascending range M-N (1-12, "
+                                   "same year; requires --hour; anchor year "
+                                   "via --year, default current) or explicit "
+                                   "YYYY-MM or range YYYY-MM:YYYY-MM (may "
+                                   "span years)")
     v.add_argument("--hour", help="fixed local time HH[:MM] or range HH-HH; "
                                   "combine with --date, --month and/or "
                                   "--year")

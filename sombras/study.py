@@ -146,7 +146,8 @@ class Study:
         return fn
 
     def times_solpos(self, date: str | None, year: int | None,
-                     step_min: int, months: list[int] | None = None,
+                     step_min: int,
+                     months: list[tuple[int, int]] | None = None,
                      hour: str | None = None):
         if hour is not None:
             if date is not None:

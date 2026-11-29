@@ -15,6 +15,7 @@ sombras dsm            # DTM + DSM at 0.5 m from ground/all returns  (~/.cache/s
 sombras roof           # segment the building containing the point, fit roof planes (tilt/azimuth/area)
 sombras video --date 2025-12-21            # one-day shadow animation (24 frames, hourly)
 sombras video --year 2025 --res 1.0        # whole-year animation, one frame per hour (8760 frames)
+sombras video --month 2026-10:2027-03 --hour 12   # fixed-hour range spanning years
 sombras yield --year 2025 --res 1.0        # annual insolation summary, no video
 sombras ortho                              # dump the ortho base map as PNG (debug)
 ```
