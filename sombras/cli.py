@@ -131,6 +131,8 @@ def cmd_video(args: argparse.Namespace) -> int:
         raise SystemExit("one of --date, --year, or --month (with --hour) "
                          "is required")
     sfx = "_inc" if args.incidence else ""
+    if args.building_contrast != 1.0:
+        sfx += f"_c{args.building_contrast:g}"
 
     if args.hour:
         hr = args.hour.replace(":", "")
@@ -169,7 +171,8 @@ def cmd_video(args: argparse.Namespace) -> int:
                      fps=args.fps,
                      label=f"r={int(args.radius)}m h={args.hour}",
                      codec=args.codec, outline_poly=outline,
-                     show_incidence=args.incidence, ortho=ortho_rgb)
+                     show_incidence=args.incidence, ortho=ortho_rgb,
+                     building_contrast=args.building_contrast)
         return 0
     if args.date:
         times, sp = st.times_solpos(date=args.date, year=None,
@@ -182,7 +185,8 @@ def cmd_video(args: argparse.Namespace) -> int:
                      out_dir / name, fps=args.fps,
                      label=f"r={int(args.radius)}m", codec=args.codec,
                      outline_poly=outline, show_incidence=args.incidence,
-                     ortho=ortho_rgb)
+                     ortho=ortho_rgb,
+                     building_contrast=args.building_contrast)
     else:
         times, sp = st.times_solpos(date=None, year=args.year,
                                     step_min=args.step_min)
@@ -194,7 +198,8 @@ def cmd_video(args: argparse.Namespace) -> int:
                      out_dir / name, fps=args.fps,
                      label=f"r={int(args.radius)}m", codec=args.codec,
                      outline_poly=outline, show_incidence=args.incidence,
-                     ortho=ortho_rgb)
+                     ortho=ortho_rgb,
+                     building_contrast=args.building_contrast)
         print("Computing annual yield summary ...")
         summ = st.yield_summary(times, sp, args.step_min)
         print(f"sky view factor (roof): {summ['svf_mean']}")
@@ -267,7 +272,8 @@ def cmd_image(args: argparse.Namespace) -> int:
             fn = st.shadow_fn_year()
     render_images(st.grid, st.roof["mask"], times, sp, fn, out_dir,
                   outline_poly=outline,
-                  show_incidence=args.incidence, ortho=ortho_rgb)
+                  show_incidence=args.incidence, ortho=ortho_rgb,
+                  building_contrast=args.building_contrast)
     return 0
 
 
@@ -373,6 +379,9 @@ def build_parser() -> argparse.ArgumentParser:
                    help="use PNOA ortho imagery as the ground base map")
     v.add_argument("--no-ortho", dest="ortho", action="store_false",
                    help="plain hillshade base map (default)")
+    v.add_argument("--building-contrast", type=float, default=1.0,
+                   help="visual contrast of the fake building color against "
+                        "the ground (1.0 = default; rendering only)")
     v.set_defaults(func=cmd_video)
 
     i = sub.add_parser("image", parents=[common],
@@ -400,6 +409,9 @@ def build_parser() -> argparse.ArgumentParser:
                    help="use PNOA ortho imagery as the ground base map")
     i.add_argument("--no-ortho", dest="ortho", action="store_false",
                    help="plain hillshade base map (default)")
+    i.add_argument("--building-contrast", type=float, default=1.0,
+                   help="visual contrast of the fake building color against "
+                        "the ground (1.0 = default; rendering only)")
     i.set_defaults(func=cmd_image)
 
     o = sub.add_parser("ortho", parents=[common],

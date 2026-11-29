@@ -14,7 +14,8 @@ def render_images(grid: dict, bmask, times: pd.DatetimeIndex,
                   solpos: pd.DataFrame, shadow_fn, out_dir: Path,
                   outline_poly: list[tuple[float, float]] | None = None,
                   show_incidence: bool = False,
-                  ortho=None) -> None:
+                  ortho=None,
+                  building_contrast: float = 1.0) -> None:
     """Write one JPEG per timestamp under ``out_dir/YYYY/mm/DD/``.
 
     Filename is the hour (``HH.jpg``), plus ``-MM`` minutes only when a
@@ -24,7 +25,10 @@ def render_images(grid: dict, bmask, times: pd.DatetimeIndex,
 
     out_dir.mkdir(parents=True, exist_ok=True)
     fr = FrameRenderer(grid, bmask, shadow_fn, outline_poly=outline_poly,
-                       show_incidence=show_incidence, ortho=ortho)
+                       show_incidence=show_incidence, ortho=ortho,
+                       building_contrast=building_contrast)
+    csfx = (f"_c{building_contrast:g}"
+            if building_contrast != 1.0 else "")
     n = len(times)
     step(f"Rendering {n} images -> {out_dir}/YYYY/mm/DD/HH.jpg")
     prog = Progress(n, "images")
@@ -35,8 +39,8 @@ def render_images(grid: dict, bmask, times: pd.DatetimeIndex,
         img = fr.render(t, alt, az)
         day = out_dir / f"{t:%Y}" / f"{t:%m}" / f"{t:%d}"
         day.mkdir(parents=True, exist_ok=True)
-        name = f"{t:%H}.jpg" if t.minute == 0 else f"{t:%H}-{t:%M}.jpg"
-        img.save(day / name, quality=JPEG_QUALITY)
+        stem = f"{t:%H}" if t.minute == 0 else f"{t:%H}-{t:%M}"
+        img.save(day / f"{stem}{csfx}.jpg", quality=JPEG_QUALITY)
         prog.update(idx + 1)
     prog.finish()
     done(f"{n} images under {out_dir}")

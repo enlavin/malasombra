@@ -114,6 +114,12 @@ def _building_tint(h: np.ndarray, shade: np.ndarray) -> np.ndarray:
     return tint * (0.6 + 0.4 * shade)[:, None]
 
 
+def _apply_tint_contrast(tint: np.ndarray, ground_ref: np.ndarray,
+                         factor: float) -> np.ndarray:
+    """Push the building tint away from the ground color (factor != 1)."""
+    return np.clip(ground_ref + factor * (tint - ground_ref), 0, 255)
+
+
 def _outline_mask(bmask: np.ndarray) -> np.ndarray:
     """Edge cells of the building mask."""
     up = np.zeros_like(bmask)
@@ -162,7 +168,8 @@ class FrameRenderer:
     def __init__(self, grid: dict, bmask: np.ndarray, shadow_fn,
                  outline_poly: list[tuple[float, float]] | None = None,
                  show_incidence: bool = False,
-                 ortho: np.ndarray | None = None) -> None:
+                 ortho: np.ndarray | None = None,
+                 building_contrast: float = 1.0) -> None:
         from .progress import step
 
         step("Building base map (hillshade + building tint)")
@@ -192,6 +199,9 @@ class FrameRenderer:
             o = ortho[:H, :W].astype(np.float32)
             tint = (BUILDING_ORTHO_MIX * o[self.building_px]
                     + (1.0 - BUILDING_ORTHO_MIX) * tint)
+        if building_contrast != 1.0:
+            ground_ref = base[~self.building_px].mean(axis=0)
+            tint = _apply_tint_contrast(tint, ground_ref, building_contrast)
         base[self.building_px] = tint
         self.base = base
         self.bmask_t = bmask[:H, :W]
@@ -248,7 +258,8 @@ def render_video(grid: dict, bmask: np.ndarray, times: pd.DatetimeIndex,
                  label: str = "", codec: str = "h264",
                  outline_poly: list[tuple[float, float]] | None = None,
                  show_incidence: bool = False,
-                 ortho: np.ndarray | None = None) -> None:
+                 ortho: np.ndarray | None = None,
+                 building_contrast: float = 1.0) -> None:
     """Encode one frame per timestep. shadow_fn(az, alt) -> bool mask.
 
     ortho: optional RGB base imagery aligned to the grid (row 0 = south).
@@ -257,7 +268,8 @@ def render_video(grid: dict, bmask: np.ndarray, times: pd.DatetimeIndex,
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     fr = FrameRenderer(grid, bmask, shadow_fn, outline_poly=outline_poly,
-                       show_incidence=show_incidence, ortho=ortho)
+                       show_incidence=show_incidence, ortho=ortho,
+                       building_contrast=building_contrast)
 
     n = len(times)
     ext, enc_args = _encoder_args(codec)

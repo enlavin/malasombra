@@ -37,6 +37,12 @@ dumps the cached map). If the WMTS is unreachable, rendering falls back to
 the hillshade base with a warning. Note: ortho and LiDAR capture dates may
 differ, so new construction can appear in imagery but not in the DSM.
 
+`--building-contrast` (video and image) scales the visual contrast of the fake
+building color against the ground (1.0 = default look, >1 makes buildings pop,
+<1 flattens them toward the background). It is purely cosmetic: shadows,
+incidence coloring and yield calculations are unaffected. Non-default values
+add a `_c<factor>` suffix to output filenames so renders don't collide.
+
 sombras image options: `--hour` (fixed local time `HH[:MM]` or range `HH-HH`, same semantics as `video`; `--month` without `--hour` defaults to all 24 hours of each day; with `--date`/`--year`, omitting `--hour` renders every `--step-min` timestep of the day), `--step-min`, `--res`, `--incidence`, `--ortho`. Images are written as JPEG (quality 90) in a date hierarchy — `YYYY/mm/DD/HH.jpg` (e.g. `output/2025/06/01/13.jpg`), so no folder holds hundreds of files; frames off the hour get `HH-MM.jpg` (e.g. `13-30.jpg`).
 
 Outputs go to `output/` by default; override per run with `--out DIR` or the `SOMBRA_OUT` env var.
