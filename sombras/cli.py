@@ -208,6 +208,69 @@ def cmd_video(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_image(args: argparse.Namespace) -> int:
+    from .images import render_images
+    from .progress import step
+    from .study import Study
+
+    lat, lon = _coords(args)
+    out_dir = _out_dir(args)
+    st = Study(lat, lon, args.radius, res=getattr(args, "res", None))
+    ortho_rgb = None
+    if args.ortho:
+        from .ortho import fetch_ortho
+
+        ortho_rgb = fetch_ortho(st.grid, lat, lon, args.radius)
+    house = _house(args)
+    from .house import house_polygon_utm
+
+    outline = (house_polygon_utm(house) if house is not None else None)
+    if args.month and args.year and month_uses_explicit_years(args.month):
+        raise SystemExit("--year cannot be combined with --month given as "
+                         "YYYY-MM or YYYY-MM:YYYY-MM")
+    if args.month and args.date:
+        raise SystemExit("--month cannot be combined with --date")
+    if args.hour and not (args.date or args.month or args.year):
+        raise SystemExit("--hour requires --date, --month and/or --year")
+    if not (args.date or args.year or args.month):
+        raise SystemExit("one of --date, --year, or --month is required")
+    # --month without --hour: default to all 24 hours of each day
+    hour_spec = args.hour
+    if args.month and not hour_spec:
+        hour_spec = "0-23"
+    if hour_spec:
+        # fixed-hour mode: one (or a few) frames per day, step-min is unused
+        if args.date:
+            times, sp = st.times_solpos(date=args.date, year=None,
+                                        step_min=60, hour=hour_spec)
+            fn = st.shadow_fn_day()
+        else:
+            year = args.year if args.year else datetime.date.today().year
+            months = parse_month_range(args.month) if args.month else None
+            times, sp = st.times_solpos(date=None, year=year, step_min=60,
+                                        months=months, hour=hour_spec)
+            fn = st.shadow_fn_year()
+        if args.hour:
+            alts = sp["apparent_elevation"].to_numpy()
+            if float(alts.max()) <= 0:
+                step("WARNING: sun is below the horizon at this hour on every "
+                     "frame — the images will be all night frames")
+    else:
+        # full-day (--date) or full-year: every timestep of the day
+        if args.date:
+            times, sp = st.times_solpos(date=args.date, year=None,
+                                        step_min=args.step_min)
+            fn = st.shadow_fn_day()
+        else:
+            times, sp = st.times_solpos(date=None, year=args.year,
+                                        step_min=args.step_min)
+            fn = st.shadow_fn_year()
+    render_images(st.grid, st.roof["mask"], times, sp, fn, out_dir,
+                  outline_poly=outline,
+                  show_incidence=args.incidence, ortho=ortho_rgb)
+    return 0
+
+
 def cmd_ortho(args: argparse.Namespace) -> int:
     """Debug: dump the ortho base map aligned to the grid as a PNG."""
     from PIL import Image as PILImage
@@ -311,6 +374,33 @@ def build_parser() -> argparse.ArgumentParser:
     v.add_argument("--no-ortho", dest="ortho", action="store_false",
                    help="plain hillshade base map (default)")
     v.set_defaults(func=cmd_video)
+
+    i = sub.add_parser("image", parents=[common],
+                       help="render one PNG per day at a fixed hour, named "
+                            "by date only (for dashboards)")
+    ig = i.add_mutually_exclusive_group()
+    ig.add_argument("--date", help="single day, YYYY-MM-DD")
+    ig.add_argument("--year", type=int, help="all days of a year")
+    i.add_argument("--month", help="month M or ascending range M-N (1-12, "
+                                   "same year; anchor year via --year, "
+                                   "default current) or explicit YYYY-MM or "
+                                   "range YYYY-MM:YYYY-MM (may span years)")
+    i.add_argument("--hour", help="fixed local time HH[:MM] or range HH-HH; "
+                                  "omit with --date/--year for every timestep "
+                                  "of the day; --month defaults to all 24 "
+                                  "hours of each day")
+    i.add_argument("--step-min", type=int, default=60,
+                   help="minutes between frames when --hour is omitted")
+    i.add_argument("--res", type=float, default=None,
+                   help="grid resolution override (m)")
+    i.add_argument("--incidence", action="store_true",
+                   help="color sunlit roofs by sun incidence angle")
+    i.add_argument("--ortho", dest="ortho", action="store_true",
+                   default=False,
+                   help="use PNOA ortho imagery as the ground base map")
+    i.add_argument("--no-ortho", dest="ortho", action="store_false",
+                   help="plain hillshade base map (default)")
+    i.set_defaults(func=cmd_image)
 
     o = sub.add_parser("ortho", parents=[common],
                        help="dump the ortho base map as PNG (debug)")

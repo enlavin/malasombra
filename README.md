@@ -16,6 +16,10 @@ sombras roof           # segment the building containing the point, fit roof pla
 sombras video --date 2025-12-21            # one-day shadow animation (24 frames, hourly)
 sombras video --year 2025 --res 1.0        # whole-year animation, one frame per hour (8760 frames)
 sombras video --month 2026-10:2027-03 --hour 12   # fixed-hour range spanning years
+sombras image --year 2025 --hour 13:00 --res 1.0  # one PNG per day at a fixed hour (for dashboards)
+sombras image --date 2025-06-21 --hour 9-18      # one PNG per matched hour of that day
+sombras image --month 2025-06 --res 1.0          # 24 JPEGs per day (every hour) for the month
+sombras image --date 2025-06-21 --step-min 180   # every timestep of the day (no --hour)
 sombras yield --year 2025 --res 1.0        # annual insolation summary, no video
 sombras ortho                              # dump the ortho base map as PNG (debug)
 ```
@@ -32,6 +36,8 @@ onto the DSM grid and cached in `~/.cache/sombras/ortho` (keyed by location
 dumps the cached map). If the WMTS is unreachable, rendering falls back to
 the hillshade base with a warning. Note: ortho and LiDAR capture dates may
 differ, so new construction can appear in imagery but not in the DSM.
+
+sombras image options: `--hour` (fixed local time `HH[:MM]` or range `HH-HH`, same semantics as `video`; `--month` without `--hour` defaults to all 24 hours of each day; with `--date`/`--year`, omitting `--hour` renders every `--step-min` timestep of the day), `--step-min`, `--res`, `--incidence`, `--ortho`. Images are written as JPEG (quality 90) in a date hierarchy — `YYYY/mm/DD/HH.jpg` (e.g. `output/2025/06/01/13.jpg`), so no folder holds hundreds of files; frames off the hour get `HH-MM.jpg` (e.g. `13-30.jpg`).
 
 Outputs go to `output/` by default; override per run with `--out DIR` or the `SOMBRA_OUT` env var.
 

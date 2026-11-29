@@ -156,6 +156,92 @@ def _poly_outline(poly_px: list[tuple[float, float]], H: int,
     return np.asarray(img) > 0
 
 
+class FrameRenderer:
+    """Precomputes the static base map once; renders one frame per sun pos."""
+
+    def __init__(self, grid: dict, bmask: np.ndarray, shadow_fn,
+                 outline_poly: list[tuple[float, float]] | None = None,
+                 show_incidence: bool = False,
+                 ortho: np.ndarray | None = None) -> None:
+        from .progress import step
+
+        step("Building base map (hillshade + building tint)")
+        self.grid = grid
+        self.shadow_fn = shadow_fn
+        self.show_incidence = show_incidence
+        z = np.where(np.isnan(grid["dsm"]), grid["dtm"], grid["dsm"])
+        H, W = z.shape
+        H -= H % 2  # yuv420p needs even dimensions
+        W -= W % 2
+        self.grid_h, self.grid_w = H, W
+        self.scale = max(1, math.ceil(MIN_MAP_PX / max(W, H)))
+        self.out_w, self.out_h = W * self.scale, H * self.scale
+        res = grid["res"]
+        shade = _hillshade(grid["dsm"], grid["dtm"])[:H, :W]
+        self.normals = _surface_normals(grid["dsm"], grid["dtm"])[:H, :W]
+        if ortho is not None:
+            base = _ortho_base(ortho[:H, :W], shade)
+        else:
+            base = _base_image(z, shade, res)
+        self.building_px = grid["height"][:H, :W] > 2.5
+        tint = _building_tint(
+            grid["height"][:H, :W][self.building_px],
+            shade[self.building_px],
+        )
+        if ortho is not None:
+            o = ortho[:H, :W].astype(np.float32)
+            tint = (BUILDING_ORTHO_MIX * o[self.building_px]
+                    + (1.0 - BUILDING_ORTHO_MIX) * tint)
+        base[self.building_px] = tint
+        self.base = base
+        self.bmask_t = bmask[:H, :W]
+        if outline_poly is not None:
+            px = [((e - grid["x0"]) / res, (n - grid["y0"]) / res)
+                  for e, n in outline_poly]
+            self.outline = _poly_outline(px, H, W)[:H, :W]
+        else:
+            self.outline = _outline_mask(bmask)[:H, :W]
+        self.roof_color = np.array([30, 200, 255], dtype=np.float32)
+        self.resample = (Image.Resampling.LANCZOS if ortho is not None
+                         else Image.Resampling.NEAREST)
+
+    def render(self, t: pd.Timestamp, alt: float, az: float,
+               label: str = "") -> Image.Image:
+        """Compose one frame image (with caption bar) for a solar position."""
+        H, W = self.grid_h, self.grid_w
+        mask = self.shadow_fn(az, alt)[:H, :W]
+        frame = self.base.copy()
+        inc_txt = ""
+        if self.show_incidence and alt > 0:
+            aoi = np.degrees(np.arccos(np.clip(
+                self.normals @ _sun_vector(az, alt), -1.0, 1.0)))
+            sunlit = self.building_px & ~mask
+            frame[sunlit] = _incidence_rgb(aoi[sunlit])
+            vals = aoi[self.bmask_t & ~mask & (aoi <= 90.0)]
+            inc_txt = (f"  inc {vals.mean():5.1f}°" if vals.size
+                       else "  inc    —")
+        alpha = _shadow_alpha(mask)
+        frame *= (1.0 - alpha * (1.0 - SHADOW_FACTOR))[..., None]
+        if alt <= 0:
+            frame = frame * 0.35 + NIGHT_COLOR * 0.65
+        frame[self.outline] = self.roof_color
+        # grid row 0 = south, ffmpeg rows run top-down: flip so north is up
+        img = Image.fromarray(np.clip(frame[::-1], 0, 255).astype(np.uint8))
+        if self.scale > 1:
+            img = img.resize((self.out_w, self.out_h), self.resample)
+        canvas = np.ones((self.out_h + PAD_BOTTOM, self.out_w, 3),
+                         dtype=np.uint8) * 20
+        canvas[:self.out_h] = np.asarray(img)
+        img = Image.fromarray(canvas)
+        draw = ImageDraw.Draw(img)
+        stamp = t.strftime("%Y-%m-%d %H:%M")
+        info = f"  sun alt {alt:5.1f}°  az {az:5.1f}°" + inc_txt
+        text = stamp + info + ("  " + label if label else "")
+        font = _fit_font(draw, text, self.out_w - 16)
+        draw.text((8, self.out_h + 7), text, fill=(240, 240, 240), font=font)
+        return img
+
+
 def render_video(grid: dict, bmask: np.ndarray, times: pd.DatetimeIndex,
                  solpos: pd.DataFrame, masks: list[np.ndarray] | None,
                  shadow_fn, out_path: Path, fps: int = 10,
@@ -170,38 +256,8 @@ def render_video(grid: dict, bmask: np.ndarray, times: pd.DatetimeIndex,
     from .progress import Progress, done, step
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    step("Building base map (hillshade + building tint)")
-    z = np.where(np.isnan(grid["dsm"]), grid["dtm"], grid["dsm"])
-    H, W = z.shape
-    H -= H % 2  # yuv420p needs even dimensions
-    W -= W % 2
-    scale = max(1, math.ceil(MIN_MAP_PX / max(W, H)))
-    out_w, out_h = W * scale, H * scale
-    res = grid["res"]
-    shade = _hillshade(grid["dsm"], grid["dtm"])[:H, :W]
-    normals = _surface_normals(grid["dsm"], grid["dtm"])[:H, :W]
-    if ortho is not None:
-        base = _ortho_base(ortho[:H, :W], shade)
-    else:
-        base = _base_image(z, shade, res)
-    building_px = grid["height"][:H, :W] > 2.5
-    tint = _building_tint(
-        grid["height"][:H, :W][building_px], shade[building_px]
-    )
-    if ortho is not None:
-        o = ortho[:H, :W].astype(np.float32)
-        tint = (BUILDING_ORTHO_MIX * o[building_px]
-                + (1.0 - BUILDING_ORTHO_MIX) * tint)
-    base[building_px] = tint
-    bmask_t = bmask[:H, :W]
-    if outline_poly is not None:
-        px = [((e - grid["x0"]) / res, (n - grid["y0"]) / res)
-              for e, n in outline_poly]
-        outline = _poly_outline(px, H, W)[:H, :W]
-    else:
-        outline = _outline_mask(bmask)[:H, :W]
-    base = base[:H, :W]
-    roof_color = np.array([30, 200, 255], dtype=np.float32)
+    fr = FrameRenderer(grid, bmask, shadow_fn, outline_poly=outline_poly,
+                       show_incidence=show_incidence, ortho=ortho)
 
     n = len(times)
     ext, enc_args = _encoder_args(codec)
@@ -211,7 +267,7 @@ def render_video(grid: dict, bmask: np.ndarray, times: pd.DatetimeIndex,
         [
             "ffmpeg", "-y", "-loglevel", "error",
             "-f", "rawvideo", "-pix_fmt", "rgb24",
-            "-s", f"{out_w}x{out_h + PAD_BOTTOM}", "-r", str(fps), "-i", "-",
+            "-s", f"{fr.out_w}x{fr.out_h + PAD_BOTTOM}", "-r", str(fps), "-i", "-",
             *enc_args,
             "-pix_fmt", "yuv420p", str(out_path),
         ],
@@ -223,37 +279,7 @@ def render_video(grid: dict, bmask: np.ndarray, times: pd.DatetimeIndex,
         t = cast(pd.Timestamp, times[idx])
         alt = float(solpos["apparent_elevation"].iloc[idx])
         az = float(solpos["azimuth"].iloc[idx])
-        mask = shadow_fn(az, alt)[:H, :W]
-        frame = base.copy()
-        inc_txt = ""
-        if show_incidence and alt > 0:
-            aoi = np.degrees(np.arccos(np.clip(normals @ _sun_vector(az, alt),
-                                               -1.0, 1.0)))
-            sunlit = building_px & ~mask
-            frame[sunlit] = _incidence_rgb(aoi[sunlit])
-            vals = aoi[bmask_t & ~mask & (aoi <= 90.0)]
-            inc_txt = (f"  inc {vals.mean():5.1f}°" if vals.size
-                       else "  inc    —")
-        alpha = _shadow_alpha(mask)
-        frame *= (1.0 - alpha * (1.0 - SHADOW_FACTOR))[..., None]
-        if alt <= 0:
-            frame = frame * 0.35 + NIGHT_COLOR * 0.65
-        frame[outline] = roof_color
-        # grid row 0 = south, ffmpeg rows run top-down: flip so north is up
-        img = Image.fromarray(np.clip(frame[::-1], 0, 255).astype(np.uint8))
-        if scale > 1:
-            resample = (Image.Resampling.LANCZOS if ortho is not None
-                        else Image.Resampling.NEAREST)
-            img = img.resize((out_w, out_h), resample)
-        canvas = np.ones((out_h + PAD_BOTTOM, out_w, 3), dtype=np.uint8) * 20
-        canvas[:out_h] = np.asarray(img)
-        img = Image.fromarray(canvas)
-        draw = ImageDraw.Draw(img)
-        stamp = t.strftime("%Y-%m-%d %H:%M")
-        info = f"  sun alt {alt:5.1f}°  az {az:5.1f}°" + inc_txt
-        text = stamp + info + ("  " + label if label else "")
-        font = _fit_font(draw, text, out_w - 16)
-        draw.text((8, out_h + 7), text, fill=(240, 240, 240), font=font)
+        img = fr.render(t, alt, az, label=label)
         proc.stdin.write(img.tobytes())
         prog.update(idx + 1)
     prog.finish()
