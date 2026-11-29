@@ -107,6 +107,11 @@ def cmd_video(args: argparse.Namespace) -> int:
     out_dir = _out_dir(args)
     res = args.res
     st = Study(lat, lon, args.radius, res=res)
+    ortho_rgb = None
+    if args.ortho:
+        from .ortho import fetch_ortho
+
+        ortho_rgb = fetch_ortho(st.grid, lat, lon, args.radius)
     house = _house(args)
     from .house import house_polygon_utm
 
@@ -156,7 +161,7 @@ def cmd_video(args: argparse.Namespace) -> int:
                      fps=args.fps,
                      label=f"r={int(args.radius)}m h={args.hour}",
                      codec=args.codec, outline_poly=outline,
-                     show_incidence=args.incidence)
+                     show_incidence=args.incidence, ortho=ortho_rgb)
         return 0
     if args.date:
         times, sp = st.times_solpos(date=args.date, year=None,
@@ -168,7 +173,8 @@ def cmd_video(args: argparse.Namespace) -> int:
         render_video(st.grid, st.roof["mask"], times, sp, None, fn,
                      out_dir / name, fps=args.fps,
                      label=f"r={int(args.radius)}m", codec=args.codec,
-                     outline_poly=outline, show_incidence=args.incidence)
+                     outline_poly=outline, show_incidence=args.incidence,
+                     ortho=ortho_rgb)
     else:
         times, sp = st.times_solpos(date=None, year=args.year,
                                     step_min=args.step_min)
@@ -179,7 +185,8 @@ def cmd_video(args: argparse.Namespace) -> int:
         render_video(st.grid, st.roof["mask"], times, sp, None, fn,
                      out_dir / name, fps=args.fps,
                      label=f"r={int(args.radius)}m", codec=args.codec,
-                     outline_poly=outline, show_incidence=args.incidence)
+                     outline_poly=outline, show_incidence=args.incidence,
+                     ortho=ortho_rgb)
         print("Computing annual yield summary ...")
         summ = st.yield_summary(times, sp, args.step_min)
         print(f"sky view factor (roof): {summ['svf_mean']}")
@@ -190,6 +197,24 @@ def cmd_video(args: argparse.Namespace) -> int:
         out = out_dir / f"yield_{args.year}_r{int(args.radius)}_{geo}.json"
         out.write_text(json.dumps(summ, indent=2))
         print(f"report: {out}")
+    return 0
+
+
+def cmd_ortho(args: argparse.Namespace) -> int:
+    """Debug: dump the ortho base map aligned to the grid as a PNG."""
+    from PIL import Image as PILImage
+
+    from .ortho import fetch_ortho
+    from .study import Study
+
+    lat, lon = _coords(args)
+    st = Study(lat, lon, args.radius, res=getattr(args, "res", None))
+    rgb = fetch_ortho(st.grid, lat, lon, args.radius)
+    if rgb is None:
+        return 1
+    out = _out_dir(args) / f"ortho_{_geo_tag(lat, lon)}_r{int(args.radius)}.png"
+    PILImage.fromarray(rgb[::-1]).save(out)  # flip: north up for viewing
+    print(f"ortho map: {out}")
     return 0
 
 
@@ -270,7 +295,18 @@ def build_parser() -> argparse.ArgumentParser:
     v.add_argument("--incidence", action="store_true",
                    help="color sunlit roofs by sun incidence angle "
                         "(green=perpendicular ... red=grazing)")
+    v.add_argument("--ortho", dest="ortho", action="store_true",
+                   default=False,
+                   help="use PNOA ortho imagery as the ground base map")
+    v.add_argument("--no-ortho", dest="ortho", action="store_false",
+                   help="plain hillshade base map (default)")
     v.set_defaults(func=cmd_video)
+
+    o = sub.add_parser("ortho", parents=[common],
+                       help="dump the ortho base map as PNG (debug)")
+    o.add_argument("--res", type=float, default=None,
+                   help="grid resolution override (m)")
+    o.set_defaults(func=cmd_ortho)
 
     y = sub.add_parser("yield", parents=[common],
                        help="annual/monthly insolation summary (no video)")

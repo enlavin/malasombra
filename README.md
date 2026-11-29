@@ -16,9 +16,21 @@ sombras roof           # segment the building containing the point, fit roof pla
 sombras video --date 2025-12-21            # one-day shadow animation (24 frames, hourly)
 sombras video --year 2025 --res 1.0        # whole-year animation, one frame per hour (8760 frames)
 sombras yield --year 2025 --res 1.0        # annual insolation summary, no video
+sombras ortho                              # dump the ortho base map as PNG (debug)
 ```
 
-Video options: `--step-min` (minutes per frame, default 60), `--fps`, `--res` (grid resolution in m; year mode defaults well at 1.0), `--incidence` (color sunlit roofs by sun incidence angle computed from the per-pixel DSM slope: green = perpendicular, yellow ≈ 45°, red = grazing, gray = sun behind the slope; the label bar shows the mean incidence angle over the study roof).
+Video options: `--step-min` (minutes per frame, default 60), `--fps`, `--res` (grid resolution in m; year mode defaults well at 1.0), `--incidence` (color sunlit roofs by sun incidence angle computed from the per-pixel DSM slope: green = perpendicular, yellow ≈ 45°, red = grazing, gray = sun behind the slope; the label bar shows the mean incidence angle over the study roof), `--ortho`
+(render the ground from PNOA ortho imagery instead of the hillshade base).
+
+By default the ground is rendered as a plain hillshade base; pass `--ortho`
+to render it from PNOA ortho imagery (keyless IGN WMTS, ~15–30 cm/px, same
+CNIG infrastructure as the LiDAR data; buildings keep the tint so the
+outline and incidence coloring stay readable). Ortho tiles are mosaicked
+onto the DSM grid and cached in `~/.cache/sombras/ortho` (keyed by location
++ radius + resolution, validated against the grid geometry; `sombras ortho`
+dumps the cached map). If the WMTS is unreachable, rendering falls back to
+the hillshade base with a warning. Note: ortho and LiDAR capture dates may
+differ, so new construction can appear in imagery but not in the DSM.
 
 Outputs go to `output/` by default; override per run with `--out DIR` or the `SOMBRA_OUT` env var.
 

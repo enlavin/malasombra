@@ -14,6 +14,8 @@ MIN_MAP_PX = 480  # upscale small grids so the video stays readable
 BASE_COLOR = np.array([235, 232, 226], dtype=np.float32)
 # warm brown: shadowed ground stays cool-gray, so buildings read as buildings
 BUILDING_TINT = np.array([176, 128, 88], dtype=np.float32)
+# fraction of ortho imagery blended into the building tint (0 = tint only)
+BUILDING_ORTHO_MIX = 0.4
 SHADOW_FACTOR = 0.45   # brightness multiplier of fully shadowed pixels
 SHADOW_OPACITY = 1.0   # shadow strength: 1 = full, <1 blends toward lit color
 SHADOW_FEATHER_PX = 1.0  # soft shadow edge radius, in grid pixels
@@ -92,6 +94,15 @@ def _base_image(z: np.ndarray, shade: np.ndarray, res: float) -> np.ndarray:
     return img
 
 
+def _ortho_base(ortho: np.ndarray, shade: np.ndarray) -> np.ndarray:
+    """RGB base map from ortho imagery, mildly modulated by hillshade.
+
+    The ortho already carries its own sun shading, so only a light
+    hillshade mix is applied to keep terrain legible under trees.
+    """
+    return ortho.astype(np.float32) * (0.75 + 0.25 * shade)[..., None]
+
+
 def _building_tint(h: np.ndarray, shade: np.ndarray) -> np.ndarray:
     """RGB tint per building pixel, brightness mapped from relative height.
 
@@ -150,8 +161,12 @@ def render_video(grid: dict, bmask: np.ndarray, times: pd.DatetimeIndex,
                  shadow_fn, out_path: Path, fps: int = 10,
                  label: str = "", codec: str = "h264",
                  outline_poly: list[tuple[float, float]] | None = None,
-                 show_incidence: bool = False) -> None:
-    """Encode one frame per timestep. shadow_fn(az, alt) -> bool mask."""
+                 show_incidence: bool = False,
+                 ortho: np.ndarray | None = None) -> None:
+    """Encode one frame per timestep. shadow_fn(az, alt) -> bool mask.
+
+    ortho: optional RGB base imagery aligned to the grid (row 0 = south).
+    """
     from .progress import Progress, done, step
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -165,11 +180,19 @@ def render_video(grid: dict, bmask: np.ndarray, times: pd.DatetimeIndex,
     res = grid["res"]
     shade = _hillshade(grid["dsm"], grid["dtm"])[:H, :W]
     normals = _surface_normals(grid["dsm"], grid["dtm"])[:H, :W]
-    base = _base_image(z, shade, res)
+    if ortho is not None:
+        base = _ortho_base(ortho[:H, :W], shade)
+    else:
+        base = _base_image(z, shade, res)
     building_px = grid["height"][:H, :W] > 2.5
-    base[building_px] = _building_tint(
+    tint = _building_tint(
         grid["height"][:H, :W][building_px], shade[building_px]
     )
+    if ortho is not None:
+        o = ortho[:H, :W].astype(np.float32)
+        tint = (BUILDING_ORTHO_MIX * o[building_px]
+                + (1.0 - BUILDING_ORTHO_MIX) * tint)
+    base[building_px] = tint
     bmask_t = bmask[:H, :W]
     if outline_poly is not None:
         px = [((e - grid["x0"]) / res, (n - grid["y0"]) / res)
@@ -219,7 +242,9 @@ def render_video(grid: dict, bmask: np.ndarray, times: pd.DatetimeIndex,
         # grid row 0 = south, ffmpeg rows run top-down: flip so north is up
         img = Image.fromarray(np.clip(frame[::-1], 0, 255).astype(np.uint8))
         if scale > 1:
-            img = img.resize((out_w, out_h), Image.Resampling.NEAREST)
+            resample = (Image.Resampling.LANCZOS if ortho is not None
+                        else Image.Resampling.NEAREST)
+            img = img.resize((out_w, out_h), resample)
         canvas = np.ones((out_h + PAD_BOTTOM, out_w, 3), dtype=np.uint8) * 20
         canvas[:out_h] = np.asarray(img)
         img = Image.fromarray(canvas)

@@ -4,6 +4,14 @@ from pathlib import Path
 CACHE_ROOT = Path.home() / ".cache" / "sombras"
 PNOA_DIR = CACHE_ROOT / "pnoa"
 DSM_DIR = CACHE_ROOT / "dsm"
+ORTHO_DIR = CACHE_ROOT / "ortho"
+
+# PNOA ortho WMTS (keyless; TILEMATRIX ids are bare level numbers)
+ORTHO_URL = "https://www.ign.es/wmts/pnoa-ma"
+ORTHO_LAYER = "OI.OrthoimageCoverage"
+ORTHO_STYLE = "default"
+ORTHO_TMS = "EPSG:25830"
+ORTHO_FORMAT = "image/jpeg"
 
 DEFAULT_RADIUS_M = 200.0
 DEFAULT_OUT_DIR = Path("output")
