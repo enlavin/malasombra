@@ -7,7 +7,6 @@ from typing import cast
 
 import numpy as np
 import pandas as pd
-import pytz
 from pvlib import irradiance
 from pvlib.location import Location
 
@@ -161,10 +160,11 @@ def solar_times_fixed_hour(year: int | None = None,
     times = times.sort_values()
     try:
         return times.tz_localize(TZ)
-    except pytz.exceptions.AmbiguousTimeError:
-        return times.tz_localize(TZ, ambiguous=True)
-    except pytz.exceptions.NonExistentTimeError:
-        return times.tz_localize(TZ, nonexistent="shift_forward")
+    except ValueError:
+        # DST edge times: nonexistent (spring) shift forward, ambiguous
+        # (autumn) take the first occurrence (DST).
+        return times.tz_localize(TZ, ambiguous=True,
+                                 nonexistent="shift_forward")
 
 
 def solar_positions(loc: Location, times: pd.DatetimeIndex) -> pd.DataFrame:
