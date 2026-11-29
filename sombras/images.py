@@ -29,6 +29,7 @@ def render_images(grid: dict, bmask, times: pd.DatetimeIndex,
                        building_contrast=building_contrast)
     csfx = (f"_c{building_contrast:g}"
             if building_contrast != 1.0 else "")
+    sfx = ("_inc" if show_incidence else "") + csfx
     n = len(times)
     step(f"Rendering {n} images -> {out_dir}/YYYY/mm/DD/HH.jpg")
     prog = Progress(n, "images")
@@ -40,7 +41,7 @@ def render_images(grid: dict, bmask, times: pd.DatetimeIndex,
         day = out_dir / f"{t:%Y}" / f"{t:%m}" / f"{t:%d}"
         day.mkdir(parents=True, exist_ok=True)
         stem = f"{t:%H}" if t.minute == 0 else f"{t:%H}-{t:%M}"
-        img.save(day / f"{stem}{csfx}.jpg", quality=JPEG_QUALITY)
+        img.save(day / f"{stem}{sfx}.jpg", quality=JPEG_QUALITY)
         prog.update(idx + 1)
     prog.finish()
     done(f"{n} images under {out_dir}")
