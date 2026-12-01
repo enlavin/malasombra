@@ -5,6 +5,7 @@ CACHE_ROOT = Path.home() / ".cache" / "sombras"
 PNOA_DIR = CACHE_ROOT / "pnoa"
 DSM_DIR = CACHE_ROOT / "dsm"
 ORTHO_DIR = CACHE_ROOT / "ortho"
+CATASTRO_DIR = CACHE_ROOT / "catastro"
 
 # PNOA ortho WMTS (keyless; TILEMATRIX ids are bare level numbers)
 ORTHO_URL = "https://www.ign.es/wmts/pnoa-ma"

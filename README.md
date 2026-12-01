@@ -13,6 +13,7 @@ export SOMBRA_LAT=37.176 SOMBRA_LONG=-3.598   # or pass --lat/--long each time
 sombras fetch          # discover + download PNOA LiDAR LAZ tiles (~140 MB each) into ~/.cache/sombras/pnoa
 sombras dsm            # DTM + DSM at 0.5 m from ground/all returns  (~/.cache/sombras/dsm)
 sombras roof           # segment the building containing the point, fit roof planes (tilt/azimuth/area)
+sombras catastro       # fetch the Spanish catastro parcel at the point (refcat, polygon, use, surfaces)
 sombras video --date 2025-12-21            # one-day shadow animation (24 frames, hourly)
 sombras video --year 2025 --res 1.0        # whole-year animation, one frame per hour (8760 frames)
 sombras video --month 2026-10:2027-03 --hour 12   # fixed-hour range spanning years
@@ -23,6 +24,28 @@ sombras image --date 2025-06-21 --step-min 180   # every timestep of the day (no
 sombras yield --year 2025 --res 1.0        # annual insolation summary, no video
 sombras ortho                              # dump the ortho base map as PNG (debug)
 ```
+
+`sombras catastro` looks up the cadastral parcel under the GPS point via the
+free Spanish Catastro services (OVC Coordinates REST for the refcat, INSPIRE
+WFS CP for the polygon in UTM 30N, DNP REST for use/built surface/year).
+Results are cached in `~/.cache/sombras/catastro`. When a `roof_*.json`
+report for the same location exists in the output directory, it also prints
+the roof-vs-parcel coverage (built area over parcel area, fraction of the
+LiDAR boundary inside the parcel). The service covers all of Spain **except
+País Vasco and Navarra** (their own cadastres); there it exits with a
+warning — use `--house` instead. `--catastro` on `video` and `image` draws
+the parcel outline in green under the roof outline.
+
+Catastro vector graphics often carry a systematic georeferencing offset
+(1–5 m) versus PNOA/LiDAR. By default the parcel is auto-snapped to ortho
+imagery edges: a pure translation over a ±6 m window is scored by ortho
+gradient magnitude under the parcel boundary; if the best score is not
+clearly stronger than the unshifted one, or a competing peak is nearly as
+strong (dense blocks with shared edges), the snap is refused with a warning
+and the parcel is left unshifted. `--parcel-shift DX,DY` (meters, UTM E/N,
+on `catastro`, `video` and `image`) applies a manual translation and
+overrides the auto-snap; the applied shift and snap diagnostics are
+recorded in the `catastro_*.json` report.
 
 Video options: `--step-min` (minutes per frame, default 60), `--fps`, `--res` (grid resolution in m; year mode defaults well at 1.0), `--incidence` (color sunlit roofs by sun incidence angle computed from the per-pixel DSM slope: green = perpendicular, yellow ≈ 45°, red = grazing, gray = sun behind the slope; the label bar shows the mean incidence angle over the study roof), `--ortho`
 (render the ground from PNOA ortho imagery instead of the hillshade base).

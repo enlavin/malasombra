@@ -21,6 +21,8 @@ SHADOW_OPACITY = 1.0   # shadow strength: 1 = full, <1 blends toward lit color
 SHADOW_FEATHER_PX = 1.0  # soft shadow edge radius, in grid pixels
 NO_BEAM_COLOR = np.array([110, 110, 115], dtype=np.float32)
 NIGHT_COLOR = np.array([24, 28, 44], dtype=np.float32)
+PARCEL_COLOR = np.array([200, 170, 0], dtype=np.float32)  # catastro outline (dark yellow)
+PARCEL_ALPHA = 0.6  # blend of the catastro outline with the base map
 # incidence-angle colormap stops (deg): perpendicular -> grazing
 INC_STOPS = [0.0, 45.0, 90.0]
 INC_COLORS = np.array([[70, 200, 90], [235, 210, 70], [215, 60, 45]],
@@ -154,11 +156,11 @@ def _encoder_args(codec: str) -> tuple[str, list[str]]:
 
 
 def _poly_outline(poly_px: list[tuple[float, float]], H: int,
-                  W: int) -> np.ndarray:
+                  W: int, width: int = 2) -> np.ndarray:
     """Boolean mask with the closed polygon drawn on the grid."""
     img = Image.new("L", (W, H), 0)
     pts = [(x, y) for x, y in poly_px]
-    ImageDraw.Draw(img).line(pts + [pts[0]], fill=255, width=2)
+    ImageDraw.Draw(img).line(pts + [pts[0]], fill=255, width=width)
     return np.asarray(img) > 0
 
 
@@ -169,7 +171,9 @@ class FrameRenderer:
                  outline_poly: list[tuple[float, float]] | None = None,
                  show_incidence: bool = False,
                  ortho: np.ndarray | None = None,
-                 building_contrast: float = 1.0) -> None:
+                 building_contrast: float = 1.0,
+                 parcel_polys: list[list[tuple[float, float]]] | None = None,
+                 show_outline: bool = True) -> None:
         from .progress import step
 
         step("Building base map (hillshade + building tint)")
@@ -208,9 +212,17 @@ class FrameRenderer:
         if outline_poly is not None:
             px = [((e - grid["x0"]) / res, (n - grid["y0"]) / res)
                   for e, n in outline_poly]
-            self.outline = _poly_outline(px, H, W)[:H, :W]
+            self.outline = _poly_outline(px, H, W)[:H, :W] if show_outline else None
         else:
-            self.outline = _outline_mask(bmask)[:H, :W]
+            self.outline = _outline_mask(bmask)[:H, :W] if show_outline else None
+        if parcel_polys:
+            self.parcel_outline = np.zeros((H, W), dtype=bool)
+            for poly in parcel_polys:
+                px = [((e - grid["x0"]) / res, (n - grid["y0"]) / res)
+                      for e, n in poly]
+                self.parcel_outline |= _poly_outline(px, H, W, width=1)[:H, :W]
+        else:
+            self.parcel_outline = None
         self.roof_color = np.array([30, 200, 255], dtype=np.float32)
         self.resample = (Image.Resampling.LANCZOS if ortho is not None
                          else Image.Resampling.NEAREST)
@@ -234,7 +246,12 @@ class FrameRenderer:
         frame *= (1.0 - alpha * (1.0 - SHADOW_FACTOR))[..., None]
         if alt <= 0:
             frame = frame * 0.35 + NIGHT_COLOR * 0.65
-        frame[self.outline] = self.roof_color
+        if self.parcel_outline is not None:
+            frame[self.parcel_outline] = (
+                frame[self.parcel_outline] * (1.0 - PARCEL_ALPHA)
+                + PARCEL_COLOR * PARCEL_ALPHA)
+        if self.outline is not None:
+            frame[self.outline] = self.roof_color
         # grid row 0 = south, ffmpeg rows run top-down: flip so north is up
         img = Image.fromarray(np.clip(frame[::-1], 0, 255).astype(np.uint8))
         if self.scale > 1:
@@ -259,7 +276,9 @@ def render_video(grid: dict, bmask: np.ndarray, times: pd.DatetimeIndex,
                  outline_poly: list[tuple[float, float]] | None = None,
                  show_incidence: bool = False,
                  ortho: np.ndarray | None = None,
-                 building_contrast: float = 1.0) -> None:
+                 building_contrast: float = 1.0,
+                 parcel_polys: list[list[tuple[float, float]]] | None = None,
+                 show_outline: bool = True) -> None:
     """Encode one frame per timestep. shadow_fn(az, alt) -> bool mask.
 
     ortho: optional RGB base imagery aligned to the grid (row 0 = south).
@@ -269,7 +288,9 @@ def render_video(grid: dict, bmask: np.ndarray, times: pd.DatetimeIndex,
     out_path.parent.mkdir(parents=True, exist_ok=True)
     fr = FrameRenderer(grid, bmask, shadow_fn, outline_poly=outline_poly,
                        show_incidence=show_incidence, ortho=ortho,
-                       building_contrast=building_contrast)
+                       building_contrast=building_contrast,
+                       parcel_polys=parcel_polys,
+                       show_outline=show_outline)
 
     n = len(times)
     ext, enc_args = _encoder_args(codec)

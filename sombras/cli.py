@@ -34,6 +34,37 @@ def _house(args: argparse.Namespace) -> dict | None:
     return load_house(path)
 
 
+def _parse_shift(spec: str) -> tuple[float, float]:
+    try:
+        dx_s, dy_s = spec.split(",")
+        return float(dx_s), float(dy_s)
+    except ValueError as ex:
+        raise SystemExit(f"--parcel-shift must be DX,DY in meters "
+                         f"(got {spec!r})") from ex
+
+
+def _parcel_for_render(lat: float, lon: float, st, ortho,
+                       args: argparse.Namespace,
+                       parcel: dict | None = None
+                       ) -> tuple[list | None, dict | None]:
+    """Fetch the catastro parcel and apply manual shift or ortho auto-snap."""
+    from .catastro import apply_shift, fetch_parcel, snap_parcel_to_ortho
+
+    if parcel is None:
+        parcel = fetch_parcel(lat, lon)
+    if parcel is None:
+        return None, None
+    shift = getattr(args, "parcel_shift", None)
+    if shift:
+        dx, dy = _parse_shift(shift)
+        apply_shift(parcel, dx, dy)
+    else:
+        snap_parcel_to_ortho(parcel, st.grid, ortho)
+    polys = [ring for surf in parcel["rings"]
+             for ring in [surf["outer"], *surf["holes"]]]
+    return polys, parcel
+
+
 def _coords(args: argparse.Namespace) -> tuple[float, float]:
     house = _house(args)
     if house is not None:
@@ -52,6 +83,79 @@ def _coords(args: argparse.Namespace) -> tuple[float, float]:
         raise SystemExit(
             f"Invalid coordinates ({lat!r}, {lon!r}): must be decimal degrees."
         ) from ex
+
+
+def cmd_catastro(args: argparse.Namespace) -> int:
+    """Fetch the cadastral parcel at the point and compare with the roof."""
+    import json
+
+    import numpy as np
+    from matplotlib.path import Path as MplPath
+
+    from .study import Study
+
+    lat, lon = _coords(args)
+    st = Study(lat, lon, args.radius, res=getattr(args, "res", None))
+    from .catastro import fetch_parcel
+
+    parcel = fetch_parcel(lat, lon)
+    if parcel is None:
+        return 1
+    ortho = None
+    if not getattr(args, "parcel_shift", None):
+        from .ortho import fetch_ortho
+
+        ortho = fetch_ortho(st.grid, lat, lon, args.radius)
+    parcel_polys, parcel = _parcel_for_render(lat, lon, st, ortho, args,
+                                              parcel=parcel)
+    if parcel is None:
+        return 1
+    if parcel["refcat"]:
+        print(f"refcat: {parcel['refcat']}")
+    if parcel["address"]:
+        print(f"address: {parcel['address']}")
+    if parcel["use"]:
+        print(f"use: {parcel['use']}")
+    if parcel["year_built"]:
+        print(f"year built: {parcel['year_built']}")
+    if parcel["sfc_m2"]:
+        print(f"built surface: {parcel['sfc_m2']} m2")
+    print(f"parcel area: {parcel['area_m2']:.0f} m2 "
+          f"({len(parcel['rings'])} surface(s), source: {parcel['source']})")
+    shift = parcel.get("shift")
+    if shift and (abs(shift[0]) > 1e-9 or abs(shift[1]) > 1e-9):
+        print(f"parcel shifted by {shift[0]:+.1f}, {shift[1]:+.1f} m "
+              f"({parcel['snap']['status'] if 'snap' in parcel else 'manual'})")
+
+    out = _out_dir(args) / f"catastro_{_geo_tag(lat, lon)}.json"
+    # compare with the LiDAR roof: area of the segmented building mask that
+    # falls inside the parcel polygon (handles merged-block segmentation)
+    grid = st.grid
+    res = grid["res"]
+    ys, xs = np.nonzero(st.roof["mask"])
+    cells = np.column_stack([grid["x0"] + xs * res,
+                             grid["y0"] + ys * res])
+    inside_total = 0
+    for surf in parcel["rings"]:
+        path = MplPath([*surf["outer"], surf["outer"][0]])
+        hit = path.contains_points(cells)
+        for hole in surf["holes"]:
+            hit &= ~MplPath([*hole, hole[0]]).contains_points(cells)
+        inside_total += int(hit.sum())
+    b_in = inside_total * res * res
+    b_area = st.roof["area_m2"]
+    print(f"LiDAR building component: {b_area:.0f} m2"
+          + (" (merged block: contiguous roofs are one component)"
+             if b_area > 3 * parcel["area_m2"] else ""))
+    print(f"building area inside parcel: {b_in:.0f} m2 "
+          f"({100 * b_in / parcel['area_m2']:.0f}% of the parcel)")
+    parcel["roof"] = {
+        "component_area_m2": b_area,
+        "area_inside_parcel_m2": b_in,
+    }
+    out.write_text(json.dumps(parcel, indent=2))
+    print(f"report: {out}")
+    return 0
 
 
 def cmd_fetch(args: argparse.Namespace) -> int:
@@ -108,14 +212,20 @@ def cmd_video(args: argparse.Namespace) -> int:
     res = args.res
     st = Study(lat, lon, args.radius, res=res)
     ortho_rgb = None
-    if args.ortho:
+    snap_ortho = None
+    if args.ortho or (args.catastro
+                      and not getattr(args, "parcel_shift", None)):
         from .ortho import fetch_ortho
 
-        ortho_rgb = fetch_ortho(st.grid, lat, lon, args.radius)
+        snap_ortho = fetch_ortho(st.grid, lat, lon, args.radius)
+    ortho_rgb = snap_ortho if args.ortho else None
     house = _house(args)
     from .house import house_polygon_utm
 
     outline = (house_polygon_utm(house) if house is not None else None)
+    parcel_polys = None
+    if args.catastro:
+        parcel_polys, _ = _parcel_for_render(lat, lon, st, snap_ortho, args)
     from .progress import step
 
     if args.month and args.year and month_uses_explicit_years(args.month):
@@ -172,7 +282,9 @@ def cmd_video(args: argparse.Namespace) -> int:
                      label=f"r={int(args.radius)}m h={args.hour}",
                      codec=args.codec, outline_poly=outline,
                      show_incidence=args.incidence, ortho=ortho_rgb,
-                     building_contrast=args.building_contrast)
+                     building_contrast=args.building_contrast,
+                     parcel_polys=parcel_polys,
+                     show_outline=args.show_outline)
         return 0
     if args.date:
         times, sp = st.times_solpos(date=args.date, year=None,
@@ -186,7 +298,9 @@ def cmd_video(args: argparse.Namespace) -> int:
                      label=f"r={int(args.radius)}m", codec=args.codec,
                      outline_poly=outline, show_incidence=args.incidence,
                      ortho=ortho_rgb,
-                     building_contrast=args.building_contrast)
+                     building_contrast=args.building_contrast,
+                     parcel_polys=parcel_polys,
+                     show_outline=args.show_outline)
     else:
         times, sp = st.times_solpos(date=None, year=args.year,
                                     step_min=args.step_min)
@@ -199,8 +313,9 @@ def cmd_video(args: argparse.Namespace) -> int:
                      label=f"r={int(args.radius)}m", codec=args.codec,
                      outline_poly=outline, show_incidence=args.incidence,
                      ortho=ortho_rgb,
-                     building_contrast=args.building_contrast)
-        print("Computing annual yield summary ...")
+                     building_contrast=args.building_contrast,
+                     parcel_polys=parcel_polys,
+                     show_outline=args.show_outline)
         summ = st.yield_summary(times, sp, args.step_min)
         print(f"sky view factor (roof): {summ['svf_mean']}")
         for row in summ["planes"]:
@@ -222,14 +337,20 @@ def cmd_image(args: argparse.Namespace) -> int:
     out_dir = _out_dir(args)
     st = Study(lat, lon, args.radius, res=getattr(args, "res", None))
     ortho_rgb = None
-    if args.ortho:
+    snap_ortho = None
+    if args.ortho or (args.catastro
+                      and not getattr(args, "parcel_shift", None)):
         from .ortho import fetch_ortho
 
-        ortho_rgb = fetch_ortho(st.grid, lat, lon, args.radius)
+        snap_ortho = fetch_ortho(st.grid, lat, lon, args.radius)
+    ortho_rgb = snap_ortho if args.ortho else None
     house = _house(args)
     from .house import house_polygon_utm
 
     outline = (house_polygon_utm(house) if house is not None else None)
+    parcel_polys = None
+    if args.catastro:
+        parcel_polys, _ = _parcel_for_render(lat, lon, st, snap_ortho, args)
     if args.month and args.year and month_uses_explicit_years(args.month):
         raise SystemExit("--year cannot be combined with --month given as "
                          "YYYY-MM or YYYY-MM:YYYY-MM")
@@ -273,7 +394,9 @@ def cmd_image(args: argparse.Namespace) -> int:
     render_images(st.grid, st.roof["mask"], times, sp, fn, out_dir,
                   outline_poly=outline,
                   show_incidence=args.incidence, ortho=ortho_rgb,
-                  building_contrast=args.building_contrast)
+                  building_contrast=args.building_contrast,
+                  parcel_polys=parcel_polys,
+                  show_outline=args.show_outline)
     return 0
 
 
@@ -336,6 +459,9 @@ def build_parser() -> argparse.ArgumentParser:
     common.add_argument("--out", default=argparse.SUPPRESS,
                         help="output directory (or set env "
                              f"{ENV_OUT}; default: {DEFAULT_OUT_DIR})")
+    common.add_argument("--no-outline", dest="show_outline",
+                        action="store_false", default=argparse.SUPPRESS,
+                        help="do not draw the blueish roof outline")
 
     p = argparse.ArgumentParser(prog="sombras", parents=[common],
                                 description="PNOA LiDAR shadow study")
@@ -351,6 +477,14 @@ def build_parser() -> argparse.ArgumentParser:
                    help="build/cached DSM summary").set_defaults(func=cmd_dsm)
     sub.add_parser("roof", parents=[common],
                    help="segment building of interest, fit roof planes").set_defaults(func=cmd_roof)
+
+    c = sub.add_parser("catastro", parents=[common],
+                       help="fetch the catastro parcel at the point and "
+                            "compare it with the roof report (if any)")
+    c.add_argument("--parcel-shift", metavar="DX,DY",
+                   help="shift the parcel by DX,DY meters (UTM E/N); "
+                        "overrides the ortho-edge auto-snap")
+    c.set_defaults(func=cmd_catastro)
 
     v = sub.add_parser("video", parents=[common],
                        help="render shadow simulation MP4")
@@ -382,6 +516,12 @@ def build_parser() -> argparse.ArgumentParser:
     v.add_argument("--building-contrast", type=float, default=1.0,
                    help="visual contrast of the fake building color against "
                         "the ground (1.0 = default; rendering only)")
+    v.add_argument("--catastro", action="store_true",
+                   help="draw the Spanish catastro parcel outline (green) "
+                        "around the study building")
+    v.add_argument("--parcel-shift", metavar="DX,DY",
+                   help="shift the catastro parcel by DX,DY meters (UTM "
+                        "E/N); overrides the ortho-edge auto-snap")
     v.set_defaults(func=cmd_video)
 
     i = sub.add_parser("image", parents=[common],
@@ -412,6 +552,12 @@ def build_parser() -> argparse.ArgumentParser:
     i.add_argument("--building-contrast", type=float, default=1.0,
                    help="visual contrast of the fake building color against "
                         "the ground (1.0 = default; rendering only)")
+    i.add_argument("--catastro", action="store_true",
+                   help="draw the Spanish catastro parcel outline (green) "
+                        "around the study building")
+    i.add_argument("--parcel-shift", metavar="DX,DY",
+                   help="shift the catastro parcel by DX,DY meters (UTM "
+                        "E/N); overrides the ortho-edge auto-snap")
     i.set_defaults(func=cmd_image)
 
     o = sub.add_parser("ortho", parents=[common],
@@ -442,6 +588,8 @@ def main() -> int:
         args.radius = DEFAULT_RADIUS_M
     if not hasattr(args, "out"):
         args.out = None
+    if not hasattr(args, "show_outline"):
+        args.show_outline = True
     return args.func(args)
 
 
