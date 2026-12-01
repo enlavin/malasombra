@@ -5,10 +5,14 @@ import datetime
 import os
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from .config import DEFAULT_OUT_DIR, DEFAULT_RADIUS_M
 from .config import out_dir as resolve_out_dir
 from .shadow import month_uses_explicit_years, parse_month_range
+
+if TYPE_CHECKING:
+    import numpy as np
 
 ENV_LAT = "SOMBRA_LAT"
 ENV_LONG = "SOMBRA_LONG"
@@ -41,6 +45,20 @@ def _parse_shift(spec: str) -> tuple[float, float]:
     except ValueError as ex:
         raise SystemExit(f"--parcel-shift must be DX,DY in meters "
                          f"(got {spec!r})") from ex
+
+
+def _parcel_style(args: argparse.Namespace) -> "tuple[np.ndarray, float] | None":
+    """(RGB, alpha) from --catastro-color, or None when not given."""
+    spec = getattr(args, "catastro_color", None)
+    if spec is None:
+        return None
+    from .video import parse_parcel_color
+
+    try:
+        return parse_parcel_color(spec)
+    except ValueError as ex:
+        raise SystemExit(f"--catastro-color must be R,G,B[,A] with r,g,b "
+                         f"in 0-255 and a in 0-1 (got {spec!r}: {ex})") from ex
 
 
 def _parcel_for_render(lat: float, lon: float, st, ortho,
@@ -243,6 +261,7 @@ def cmd_video(args: argparse.Namespace) -> int:
     sfx = "_inc" if args.incidence else ""
     if args.building_contrast != 1.0:
         sfx += f"_c{args.building_contrast:g}"
+    pc, pa = _parcel_style(args) or (None, None)
 
     if args.hour:
         hr = args.hour.replace(":", "")
@@ -284,7 +303,8 @@ def cmd_video(args: argparse.Namespace) -> int:
                      show_incidence=args.incidence, ortho=ortho_rgb,
                      building_contrast=args.building_contrast,
                      parcel_polys=parcel_polys,
-                     show_outline=args.show_outline)
+                     show_outline=args.show_outline,
+                     parcel_color=pc, parcel_alpha=pa)
         return 0
     if args.date:
         times, sp = st.times_solpos(date=args.date, year=None,
@@ -300,7 +320,8 @@ def cmd_video(args: argparse.Namespace) -> int:
                      ortho=ortho_rgb,
                      building_contrast=args.building_contrast,
                      parcel_polys=parcel_polys,
-                     show_outline=args.show_outline)
+                     show_outline=args.show_outline,
+                     parcel_color=pc, parcel_alpha=pa)
     else:
         times, sp = st.times_solpos(date=None, year=args.year,
                                     step_min=args.step_min)
@@ -315,7 +336,8 @@ def cmd_video(args: argparse.Namespace) -> int:
                      ortho=ortho_rgb,
                      building_contrast=args.building_contrast,
                      parcel_polys=parcel_polys,
-                     show_outline=args.show_outline)
+                     show_outline=args.show_outline,
+                     parcel_color=pc, parcel_alpha=pa)
         summ = st.yield_summary(times, sp, args.step_min)
         print(f"sky view factor (roof): {summ['svf_mean']}")
         for row in summ["planes"]:
@@ -391,12 +413,14 @@ def cmd_image(args: argparse.Namespace) -> int:
             times, sp = st.times_solpos(date=None, year=args.year,
                                         step_min=args.step_min)
             fn = st.shadow_fn_year()
+    pc, pa = _parcel_style(args) or (None, None)
     render_images(st.grid, st.roof["mask"], times, sp, fn, out_dir,
                   outline_poly=outline,
                   show_incidence=args.incidence, ortho=ortho_rgb,
                   building_contrast=args.building_contrast,
                   parcel_polys=parcel_polys,
-                  show_outline=args.show_outline)
+                  show_outline=args.show_outline,
+                  parcel_color=pc, parcel_alpha=pa)
     return 0
 
 
@@ -517,8 +541,11 @@ def build_parser() -> argparse.ArgumentParser:
                    help="visual contrast of the fake building color against "
                         "the ground (1.0 = default; rendering only)")
     v.add_argument("--catastro", action="store_true",
-                   help="draw the Spanish catastro parcel outline (green) "
+                   help="draw the Spanish catastro parcel outline (red) "
                         "around the study building")
+    v.add_argument("--catastro-color", metavar="R,G,B[,A]",
+                   help="parcel outline color and optional alpha, e.g. "
+                        "200,40,40,0.6 (default red, alpha 0.6)")
     v.add_argument("--parcel-shift", metavar="DX,DY",
                    help="shift the catastro parcel by DX,DY meters (UTM "
                         "E/N); overrides the ortho-edge auto-snap")
@@ -553,8 +580,11 @@ def build_parser() -> argparse.ArgumentParser:
                    help="visual contrast of the fake building color against "
                         "the ground (1.0 = default; rendering only)")
     i.add_argument("--catastro", action="store_true",
-                   help="draw the Spanish catastro parcel outline (green) "
+                   help="draw the Spanish catastro parcel outline (red) "
                         "around the study building")
+    i.add_argument("--catastro-color", metavar="R,G,B[,A]",
+                   help="parcel outline color and optional alpha, e.g. "
+                        "200,40,40,0.6 (default red, alpha 0.6)")
     i.add_argument("--parcel-shift", metavar="DX,DY",
                    help="shift the catastro parcel by DX,DY meters (UTM "
                         "E/N); overrides the ortho-edge auto-snap")

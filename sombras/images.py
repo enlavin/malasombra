@@ -17,7 +17,9 @@ def render_images(grid: dict, bmask, times: pd.DatetimeIndex,
                   ortho=None,
                   building_contrast: float = 1.0,
                   parcel_polys: list[list[tuple[float, float]]] | None = None,
-                  show_outline: bool = True) -> None:
+                  show_outline: bool = True,
+                  parcel_color=None,
+                  parcel_alpha: float | None = None) -> None:
     """Write one JPEG per timestamp under ``out_dir/YYYY/mm/DD/``.
 
     Filename is the hour (``HH.jpg``), plus ``-MM`` minutes only when a
@@ -30,7 +32,9 @@ def render_images(grid: dict, bmask, times: pd.DatetimeIndex,
                        show_incidence=show_incidence, ortho=ortho,
                        building_contrast=building_contrast,
                        parcel_polys=parcel_polys,
-                       show_outline=show_outline)
+                       show_outline=show_outline,
+                       parcel_color=parcel_color,
+                       parcel_alpha=parcel_alpha)
     csfx = (f"_c{building_contrast:g}"
             if building_contrast != 1.0 else "")
     sfx = ("_inc" if show_incidence else "") + csfx

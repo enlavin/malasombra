@@ -21,8 +21,26 @@ SHADOW_OPACITY = 1.0   # shadow strength: 1 = full, <1 blends toward lit color
 SHADOW_FEATHER_PX = 1.0  # soft shadow edge radius, in grid pixels
 NO_BEAM_COLOR = np.array([110, 110, 115], dtype=np.float32)
 NIGHT_COLOR = np.array([24, 28, 44], dtype=np.float32)
-PARCEL_COLOR = np.array([200, 170, 0], dtype=np.float32)  # catastro outline (dark yellow)
+PARCEL_COLOR = np.array([200, 40, 40], dtype=np.float32)  # catastro outline (red)
 PARCEL_ALPHA = 0.6  # blend of the catastro outline with the base map
+
+
+def parse_parcel_color(spec: str) -> tuple[np.ndarray, float]:
+    """Parse "r,g,b[,a]" into (RGB array 0-255, alpha 0-1)."""
+    parts = spec.split(",")
+    if len(parts) not in (3, 4):
+        raise ValueError("expected r,g,b or r,g,b,a")
+    try:
+        vals = [float(p) for p in parts]
+    except ValueError as ex:
+        raise ValueError("values must be numbers") from ex
+    r, g, b = vals[:3]
+    if not all(0 <= v <= 255 for v in vals[:3]):
+        raise ValueError("r,g,b must be in 0-255")
+    a = vals[3] if len(vals) == 4 else PARCEL_ALPHA
+    if not 0 <= a <= 1:
+        raise ValueError("a must be in 0-1")
+    return np.array([r, g, b], dtype=np.float32), a
 # incidence-angle colormap stops (deg): perpendicular -> grazing
 INC_STOPS = [0.0, 45.0, 90.0]
 INC_COLORS = np.array([[70, 200, 90], [235, 210, 70], [215, 60, 45]],
@@ -173,12 +191,18 @@ class FrameRenderer:
                  ortho: np.ndarray | None = None,
                  building_contrast: float = 1.0,
                  parcel_polys: list[list[tuple[float, float]]] | None = None,
-                 show_outline: bool = True) -> None:
+                 show_outline: bool = True,
+                 parcel_color: np.ndarray | None = None,
+                 parcel_alpha: float | None = None) -> None:
         from .progress import step
 
         step("Building base map (hillshade + building tint)")
         self.grid = grid
         self.shadow_fn = shadow_fn
+        self.parcel_color = (PARCEL_COLOR if parcel_color is None
+                             else parcel_color)
+        self.parcel_alpha = (PARCEL_ALPHA if parcel_alpha is None
+                             else parcel_alpha)
         self.show_incidence = show_incidence
         z = np.where(np.isnan(grid["dsm"]), grid["dtm"], grid["dsm"])
         H, W = z.shape
@@ -248,8 +272,8 @@ class FrameRenderer:
             frame = frame * 0.35 + NIGHT_COLOR * 0.65
         if self.parcel_outline is not None:
             frame[self.parcel_outline] = (
-                frame[self.parcel_outline] * (1.0 - PARCEL_ALPHA)
-                + PARCEL_COLOR * PARCEL_ALPHA)
+                frame[self.parcel_outline] * (1.0 - self.parcel_alpha)
+                + self.parcel_color * self.parcel_alpha)
         if self.outline is not None:
             frame[self.outline] = self.roof_color
         # grid row 0 = south, ffmpeg rows run top-down: flip so north is up
@@ -278,7 +302,9 @@ def render_video(grid: dict, bmask: np.ndarray, times: pd.DatetimeIndex,
                  ortho: np.ndarray | None = None,
                  building_contrast: float = 1.0,
                  parcel_polys: list[list[tuple[float, float]]] | None = None,
-                 show_outline: bool = True) -> None:
+                 show_outline: bool = True,
+                 parcel_color: np.ndarray | None = None,
+                 parcel_alpha: float | None = None) -> None:
     """Encode one frame per timestep. shadow_fn(az, alt) -> bool mask.
 
     ortho: optional RGB base imagery aligned to the grid (row 0 = south).
@@ -290,7 +316,9 @@ def render_video(grid: dict, bmask: np.ndarray, times: pd.DatetimeIndex,
                        show_incidence=show_incidence, ortho=ortho,
                        building_contrast=building_contrast,
                        parcel_polys=parcel_polys,
-                       show_outline=show_outline)
+                       show_outline=show_outline,
+                       parcel_color=parcel_color,
+                       parcel_alpha=parcel_alpha)
 
     n = len(times)
     ext, enc_args = _encoder_args(codec)
