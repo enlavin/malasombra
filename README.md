@@ -1,88 +1,80 @@
 # sombras
 
-Shadow study for a rooftop solar project using free PNOA LiDAR data (IGN/CNIG, Spain).
+[English](README.en.md) | Español
 
-![Certified non-human](assets/certified-non-human-transparent-256px.png)
+Estudio de sombras para un proyecto solar en cubierta usando datos LiDAR PNOA gratuitos (IGN/CNIG, España).
 
-Coordinates (WGS84 decimal degrees, longitude negative in Spain) are given per run via
-`--lat/--long` or the `SOMBRA_LAT`/`SOMBRA_LONG` environment variables. Default study
-radius: 200 m (configurable via `--radius`).
+Las coordenadas (WGS84 grados decimales, longitud negativa en España) se dan en cada ejecución mediante `--lat/--long` o las variables de entorno `SOMBRA_LAT`/`SOMBRA_LONG`. Radio de estudio por defecto: 200 m (configurable con `--radius`).
 
 ## Pipeline
 
 ```text
-export SOMBRA_LAT=37.176 SOMBRA_LONG=-3.598   # or pass --lat/--long each time
-sombras fetch          # discover + download PNOA LiDAR LAZ tiles (~140 MB each) into ~/.cache/sombras/pnoa
-sombras dsm            # DTM + DSM at 0.5 m from ground/all returns  (~/.cache/sombras/dsm)
-sombras roof           # segment the building containing the point, fit roof planes (tilt/azimuth/area)
-sombras catastro       # fetch the Spanish catastro parcel at the point (refcat, polygon, use, surfaces)
-sombras video --date 2025-12-21            # one-day shadow animation (24 frames, hourly)
-sombras video --year 2025 --res 1.0        # whole-year animation, one frame per hour (8760 frames)
-sombras video --month 2026-10:2027-03 --hour 12   # fixed-hour range spanning years
-sombras image --year 2025 --hour 13:00 --res 1.0  # one PNG per day at a fixed hour (for dashboards)
-sombras image --date 2025-06-21 --hour 9-18      # one PNG per matched hour of that day
-sombras image --month 2025-06 --res 1.0          # 24 JPEGs per day (every hour) for the month
-sombras image --date 2025-06-21 --step-min 180   # every timestep of the day (no --hour)
-sombras yield --year 2025 --res 1.0        # annual insolation summary, no video
-sombras ortho                              # dump the ortho base map as PNG (debug)
+export SOMBRA_LAT=37.176 SOMBRA_LONG=-3.598   # o pasa --lat/--long en cada comando
+sombras fetch          # descubre + descarga teselas LiDAR LAZ de PNOA (~140 MB cada una) en ~/.cache/sombras/pnoa
+sombras dsm            # DTM + DSM a 0,5 m a partir de retornos de suelo/todos (~/.cache/sombras/dsm)
+sombras roof           # segmenta el edificio que contiene el punto, ajusta planos del tejado (inclinación/acimut/área)
+sombras catastro       # obtiene la parcela catastral española del punto (refcat, polígono, uso, superficies)
+sombras video --date 2025-12-21            # animación de sombras de un día (24 fotogramas, horarios)
+sombras video --year 2025 --res 1.0        # animación de todo el año, un fotograma por hora (8760 fotogramas)
+sombras video --month 2026-10:2027-03 --hour 12   # rango horario fijo abarcando varios años
+sombras image --year 2025 --hour 13:00 --res 1.0  # un PNG por día a hora fija (para dashboards)
+sombras image --date 2025-06-21 --hour 9-18      # un PNG por hora coincidente de ese día
+sombras image --month 2025-06 --res 1.0          # 24 JPEG por día (cada hora) durante el mes
+sombras image --date 2025-06-21 --step-min 180   # cada timestep del día (sin --hour)
+sombras yield --year 2025 --res 1.0        # resumen anual de insolación, sin vídeo
+sombras ortho                              # vuelca el mapa base ortofoto como PNG (debug)
 ```
 
-`sombras catastro` looks up the cadastral parcel under the GPS point via the
-free Spanish Catastro services (OVC Coordinates REST for the refcat, INSPIRE
-WFS CP for the polygon in UTM 30N, DNP REST for use/built surface/year).
-Results are cached in `~/.cache/sombras/catastro`. When a `roof_*.json`
-report for the same location exists in the output directory, it also prints
-the roof-vs-parcel coverage (built area over parcel area, fraction of the
-LiDAR boundary inside the parcel). The service covers all of Spain **except
-País Vasco and Navarra** (their own cadastres); there it exits with a
-warning — use `--house` instead. `--catastro` on `video` and `image` draws
-the parcel outline in green under the roof outline.
+`sombras catastro` consulta la parcela catastral bajo el punto GPS mediante los
+servicios gratuitos de la Dirección General del Catastro (REST OVC Coordinates
+para el refcat, WFS CP de INSPIRE para el polígono en UTM 30N, REST DNP para
+uso/superficie construida/año). Los resultados se cachean en
+`~/.cache/sombras/catastro`. Cuando existe un informe `roof_*.json` de la misma
+ubicación en el directorio de salida, también muestra la cobertura
+tejado-vs-parcela (superficie construida sobre superficie de parcela, fracción
+del contorno LiDAR dentro de la parcela). El servicio cubre toda España
+**excepto País Vasco y Navarra** (con catastros propios); ahí termina con un
+aviso — usa `--house` en su lugar. `--catastro` en `video` e `image` dibuja el
+contorno de la parcela en verde bajo el contorno del tejado.
 
-Catastro vector graphics often carry a systematic georeferencing offset
-(1–5 m) versus PNOA/LiDAR. By default the parcel is auto-snapped to ortho
-imagery edges: a pure translation over a ±6 m window is scored by ortho
-gradient magnitude under the parcel boundary; if the best score is not
-clearly stronger than the unshifted one, or a competing peak is nearly as
-strong (dense blocks with shared edges), the snap is refused with a warning
-and the parcel is left unshifted. `--parcel-shift DX,DY` (meters, UTM E/N,
-on `catastro`, `video` and `image`) applies a manual translation and
-overrides the auto-snap; the applied shift and snap diagnostics are
-recorded in the `catastro_*.json` report.
+La cartografía catastral suele llevar un desfase de georreferenciación
+sistemático (1–5 m) respecto a PNOA/LiDAR. Por defecto la parcela se ajusta
+automáticamente a los bordes de la ortofoto: una traslación pura sobre una
+ventana de ±6 m se puntúa por la magnitud del gradiente de la ortofoto bajo el
+contorno de la parcela; si la mejor puntuación no es claramente superior a la
+sin desplazar, o hay un pico competidor casi tan fuerte (manzanas densas con
+bordeles compartidos), el ajuste se rechaza con un aviso y la parcela se deja
+sin desplazar. `--parcel-shift DX,DY` (metros, UTM E/N, en `catastro`, `video`
+e `image`) aplica una traslación manual y anula el ajuste automático; el
+desplazamiento aplicado y los diagnósticos del ajuste se guardan en el informe
+`catastro_*.json`.
 
-Video options: `--step-min` (minutes per frame, default 60), `--fps`, `--res` (grid resolution in m; year mode defaults well at 1.0), `--incidence` (color sunlit roofs by sun incidence angle computed from the per-pixel DSM slope: green = perpendicular, yellow ≈ 45°, red = grazing, gray = sun behind the slope; the label bar shows the mean incidence angle over the study roof), `--ortho`
-(render the ground from PNOA ortho imagery instead of the hillshade base).
+Opciones de vídeo: `--step-min` (minutos por fotograma, 60 por defecto), `--fps`, `--res` (resolución de la malla en m; en modo año funciona bien 1.0 por defecto), `--incidence` (colorea los tejados soleados por el ángulo de incidencia solar calculado a partir de la pendiente por píxel del DSM: verde = perpendicular, amarillo ≈ 45°, rojo = rasante, gris = sol detrás de la pendiente; la barra de etiquetas muestra el ángulo de incidencia medio del tejado en estudio), `--ortho` (renderiza el suelo con ortofoto PNOA en lugar de la base de sombreado).
 
-By default the ground is rendered as a plain hillshade base; pass `--ortho`
-to render it from PNOA ortho imagery (keyless IGN WMTS, ~15–30 cm/px, same
-CNIG infrastructure as the LiDAR data; buildings keep the tint so the
-outline and incidence coloring stay readable). Ortho tiles are mosaicked
-onto the DSM grid and cached in `~/.cache/sombras/ortho` (keyed by location
-+ radius + resolution, validated against the grid geometry; `sombras ortho`
-dumps the cached map). If the WMTS is unreachable, rendering falls back to
-the hillshade base with a warning. Note: ortho and LiDAR capture dates may
-differ, so new construction can appear in imagery but not in the DSM.
+Por defecto el suelo se renderiza como una base de sombreado sencilla; pasa `--ortho` para renderizarlo con ortofoto PNOA (WMTS de IGN sin clave, ~15–30 cm/px, la misma infraestructura CNIG que los datos LiDAR; los edificios conservan el tinte para que el contorno y el coloreado por incidencia sigan siendo legibles). Las teselas de ortofoto se mosaican sobre la malla del DSM y se cachean en `~/.cache/sombras/ortho` (con clave por ubicación + radio + resolución, validada contra la geometría de la malla; `sombras ortho` vuelca el mapa cacheado). Si el WMTS no responde, el renderizado vuelve a la base de sombreado con un aviso. Nota: las fechas de captura de ortofoto y LiDAR pueden diferir, por lo que obra nueva puede aparecer en la imagen pero no en el DSM.
 
-`--building-contrast` (video and image) scales the visual contrast of the fake
-building color against the ground (1.0 = default look, >1 makes buildings pop,
-<1 flattens them toward the background). It is purely cosmetic: shadows,
-incidence coloring and yield calculations are unaffected. Non-default values
-add a `_c<factor>` suffix to output filenames so renders don't collide.
+`--building-contrast` (video e image) escala el contraste visual del color
+ficticio de los edificios frente al suelo (1.0 = aspecto por defecto, >1 hace
+que los edificios resalten, <1 los aplana hacia el fondo). Es puramente
+estético: las sombras, el coloreado por incidencia y los cálculos de rendimiento
+no se ven afectados. Los valores no por defecto añaden un sufijo `_c<factor>`
+a los nombres de fichero de salida para que los renders no colisionen.
 
-`--annotate SPEC` (video and image, repeatable) draws overlay graphics on every
-frame. SPEC is one of
+`--annotate SPEC` (video e image, repetible) dibuja gráficos superpuestos en
+cada fotograma. SPEC es uno de:
 
 ```text
-rect    CX,CY,W,H    [COLOR [WIDTH]]    # hollow rectangle
-ellipse CX,CY,RX,RY  [COLOR [WIDTH]]    # hollow ellipse
-arrow   X1,Y1,X2,Y2  [COLOR [WIDTH]]    # arrowhead at (X2,Y2)
+rect    CX,CY,W,H    [COLOR [WIDTH]]    # rectángulo hueco
+ellipse CX,CY,RX,RY  [COLOR [WIDTH]]    # elipse hueca
+arrow   X1,Y1,X2,Y2  [COLOR [WIDTH]]    # punta de flecha en (X2,Y2)
 ```
 
-Coordinates are meters, east/north offsets from the study center (negative =
-west/south, same convention as `--parcel-shift`). COLOR is `R,G,B[,A]` with
-alpha in 0-1 (like `--catastro-color`), `#RRGGBB[AA]`, or a named color
-(default white ~90% opaque); WIDTH is the stroke width in output pixels
-(default 3). Annotations draw in the order given and add an `_ann` suffix to
-output filenames.
+Las coordenadas son metros, desplazamientos este/norte desde el centro del
+estudio (negativo = oeste/sur, misma convención que `--parcel-shift`). COLOR es
+`R,G,B[,A]` con alfa en 0-1 (como `--catastro-color`), `#RRGGBB[AA]` o un color
+con nombre (blanco por defecto ~90% opaco); WIDTH es el grosor del trazo en
+píxeles de salida (3 por defecto). Las anotaciones se dibujan en el orden dado
+y añaden un sufijo `_ann` a los nombres de fichero de salida.
 
 ```bash
 sombras video --date 2025-12-21 \
@@ -91,23 +83,23 @@ sombras video --date 2025-12-21 \
   --annotate "arrow 20,-15,9,-3 red 4"
 ```
 
-sombras image options: `--hour` (fixed local time `HH[:MM]` or range `HH-HH`, same semantics as `video`; `--month` without `--hour` defaults to all 24 hours of each day; with `--date`/`--year`, omitting `--hour` renders every `--step-min` timestep of the day), `--step-min`, `--res`, `--incidence`, `--ortho`. Images are written as JPEG (quality 90) in a date hierarchy — `YYYY/mm/DD/HH.jpg` (e.g. `output/2025/06/01/13.jpg`), so no folder holds hundreds of files; frames off the hour get `HH-MM.jpg` (e.g. `13-30.jpg`).
+Opciones de sombras image: `--hour` (hora local fija `HH[:MM]` o rango `HH-HH`, misma semántica que `video`; `--month` sin `--hour` toma por defecto las 24 horas de cada día; con `--date`/`--year`, omitir `--hour` renderiza cada timestep `--step-min` del día), `--step-min`, `--res`, `--incidence`, `--ortho`. Las imágenes se escriben como JPEG (calidad 90) en una jerarquía por fechas — `YYYY/mm/DD/HH.jpg` (p. ej. `output/2025/06/01/13.jpg`), para que ninguna carpeta acumule cientos de ficheros; los fotogramas fuera de hora en punto reciben `HH-MM.jpg` (p. ej. `13-30.jpg`).
 
-Outputs go to `output/` by default; override per run with `--out DIR` or the `SOMBRA_OUT` env var.
+Las salidas van a `output/` por defecto; se puede anular por ejecución con `--out DIR` o la variable `SOMBRA_OUT`.
 
-Every command prints `==>` step lines and live progress bars (percentage + ETA; downloads show MB + rate). Piped output degrades to periodic lines.
+Cada comando imprime líneas `==>` de paso y barras de progreso en vivo (porcentaje + ETA; las descargas muestran MB + velocidad). Con salida canalizada degrada a líneas periódicas.
 
-## Outputs (`output/`, see `--out` / `SOMBRA_OUT`)
+## Salidas (`output/`, ver `--out` / `SOMBRA_OUT`)
 
-- `roof_<latXX.XXXXX_lonYY.YYYYY>.json` — building boundary polygon (UTM), roof planes (tilt, azimuth, area)
-- `shadow_<date|year>_r<radius>_<lat-long>.mp4` — shadow animation; timestamp and sun position overlay; cyan outline = study roof
-- `yield_<year>_r<radius>_<lat-long>.json` — per-plane annual insolation (kWh/m²) with shading, estimated generation at PR 0.80
+- `roof_<latXX.XXXXX_lonYY.YYYYY>.json` — polígono del contorno del edificio (UTM), planos del tejado (inclinación, acimut, área)
+- `shadow_<date|year>_r<radius>_<lat-long>.mp4` — animación de sombras; superposición de marca de tiempo y posición solar; contorno cian = tejado en estudio
+- `yield_<year>_r<radius>_<lat-long>.json` — insolación anual por plano (kWh/m²) con sombreado, generación estimada a PR 0,80
 
-Coordinate-dependent outputs embed a `latXX.XXXXX_lonYY.YYYYY` tag (5 decimal places ≈ 1 m) so files from different locations never collide.
+Las salidas dependientes de coordenadas incorporan una etiqueta `latXX.XXXXX_lonYY.YYYYY` (5 decimales ≈ 1 m) para que los ficheros de distintas ubicaciones nunca colisionen.
 
-## Notes
+## Notas
 
-- **Cache keys include location, radius, resolution and a signature of the source tiles** (names/sizes/mtimes). Re-running with a different `--lat/--long/--radius` builds separate cache entries; if a tile is re-fetched or a cache file is corrupt/mismatched, it is detected and rebuilt. Only tiles intersecting the study bbox are read.
-- Tile download uses a headless Chromium flow (the CNIG endpoint requires a server-verified reCAPTCHA v3 token); if automation fails, manual-download instructions are printed. Downloads go through a `.part` file and are renamed only when complete.
-- Shadow engine: per-frame ray casting (day mode) or a cached horizon map (year mode, 2° sectors).
-- Irradiance uses the clear-sky (Ineichen) model — expect ~15–25 % lower real-world figures due to weather; multiply accordingly.
+- **Las claves de caché incluyen ubicación, radio, resolución y una firma de las teselas fuente** (nombres/tamaños/mtimes). Reejecutar con otra `--lat/--long/--radius` crea entradas de caché separadas; si una tesela se vuelve a descargar o un fichero de caché está corrupto o no coincide, se detecta y se reconstruye. Solo se leen las teselas que intersecan el bbox del estudio.
+- La descarga de teselas usa un flujo con Chromium sin cabeza (el endpoint de CNIG exige un token reCAPTCHA v3 verificado por servidor); si la automatización falla, se imprimen instrucciones de descarga manual. Las descargas pasan por un fichero `.part` que solo se renombra al completarse.
+- Motor de sombras: lanzamiento de rayos por fotograma (modo día) o mapa de horizonte cacheado (modo año, sectores de 2°).
+- La irradiancia usa el modelo de cielo despejado (Ineichen) — espera cifras un ~15–25 % menores en el mundo real por la meteorología; multiplica en consecuencia.
