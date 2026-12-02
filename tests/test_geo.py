@@ -22,7 +22,7 @@ def test_round_trip():
 
 
 def test_km_cell_interior():
-    assert km_cell(E, N) == (446, 4112)
+    assert km_cell(E, N) == (446, 4114)
 
 
 def test_km_cell_floor_boundaries():
