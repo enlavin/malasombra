@@ -2,6 +2,8 @@
 
 Shadow study for a rooftop solar project using free PNOA LiDAR data (IGN/CNIG, Spain).
 
+![Certified non-human](assets/certified-non-human-transparent-256px.png)
+
 Coordinates (WGS84 decimal degrees, longitude negative in Spain) are given per run via
 `--lat/--long` or the `SOMBRA_LAT`/`SOMBRA_LONG` environment variables. Default study
 radius: 200 m (configurable via `--radius`).
