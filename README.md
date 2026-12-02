@@ -4,6 +4,8 @@
 
 Estudio de sombras para un proyecto solar en cubierta usando datos LiDAR PNOA gratuitos (IGN/CNIG, España).
 
+![Certified non-human](assets/certified-non-human-transparent-256px.png)
+
 Las coordenadas (WGS84 grados decimales, longitud negativa en España) se dan en cada ejecución mediante `--lat/--long` o las variables de entorno `SOMBRA_LAT`/`SOMBRA_LONG`. Radio de estudio por defecto: 200 m (configurable con `--radius`).
 
 ## Pipeline
