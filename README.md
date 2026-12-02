@@ -6,6 +6,10 @@ Estudio de sombras para un proyecto solar en cubierta usando datos LiDAR PNOA gr
 
 ![Certified non-human](assets/certified-non-human-transparent-256px.png)
 
+Ejemplo de animación de sombras de un día (`sombras video --date ...`):
+
+https://github.com/enlavin/sombras/raw/main/assets/sombras.mp4
+
 Las coordenadas (WGS84 grados decimales, longitud negativa en España) se dan en cada ejecución mediante `--lat/--long` o las variables de entorno `SOMBRA_LAT`/`SOMBRA_LONG`. Radio de estudio por defecto: 200 m (configurable con `--radius`).
 
 ## Pipeline
