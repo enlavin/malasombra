@@ -193,11 +193,15 @@ class FrameRenderer:
                  parcel_polys: list[list[tuple[float, float]]] | None = None,
                  show_outline: bool = True,
                  parcel_color: np.ndarray | None = None,
-                 parcel_alpha: float | None = None) -> None:
+                 parcel_alpha: float | None = None,
+                 annotations: list | None = None,
+                 center_xy: tuple[float, float] | None = None) -> None:
         from .progress import step
 
         step("Building base map (hillshade + building tint)")
         self.grid = grid
+        self.center_xy = center_xy
+        self.annotations = annotations or []
         self.shadow_fn = shadow_fn
         self.parcel_color = (PARCEL_COLOR if parcel_color is None
                              else parcel_color)
@@ -251,6 +255,15 @@ class FrameRenderer:
         self.resample = (Image.Resampling.LANCZOS if ortho is not None
                          else Image.Resampling.NEAREST)
 
+    def _to_px(self, de: float, dn: float) -> tuple[float, float]:
+        """Meter offset (E, N) from the study center -> output pixel (x, y)."""
+        assert self.center_xy is not None
+        res = self.grid["res"]
+        e, n = self.center_xy
+        x = ((e + de - self.grid["x0"]) / res) * self.scale
+        y = (self.grid_h - (n + dn - self.grid["y0"]) / res) * self.scale
+        return x, y
+
     def render(self, t: pd.Timestamp, alt: float, az: float,
                label: str = "") -> Image.Image:
         """Compose one frame image (with caption bar) for a solar position."""
@@ -290,6 +303,10 @@ class FrameRenderer:
         text = stamp + info + ("  " + label if label else "")
         font = _fit_font(draw, text, self.out_w - 16)
         draw.text((8, self.out_h + 7), text, fill=(240, 240, 240), font=font)
+        if self.annotations:
+            from .annotations import draw_annotations
+
+            img = draw_annotations(img, self.annotations, self._to_px)
         return img
 
 
@@ -304,10 +321,13 @@ def render_video(grid: dict, bmask: np.ndarray, times: pd.DatetimeIndex,
                  parcel_polys: list[list[tuple[float, float]]] | None = None,
                  show_outline: bool = True,
                  parcel_color: np.ndarray | None = None,
-                 parcel_alpha: float | None = None) -> None:
+                 parcel_alpha: float | None = None,
+                 annotations: list | None = None,
+                 center_xy: tuple[float, float] | None = None) -> None:
     """Encode one frame per timestep. shadow_fn(az, alt) -> bool mask.
 
     ortho: optional RGB base imagery aligned to the grid (row 0 = south).
+    annotations: --annotate overlays, meters E/N from the study center.
     """
     from .progress import Progress, done, step
 
@@ -318,7 +338,9 @@ def render_video(grid: dict, bmask: np.ndarray, times: pd.DatetimeIndex,
                        parcel_polys=parcel_polys,
                        show_outline=show_outline,
                        parcel_color=parcel_color,
-                       parcel_alpha=parcel_alpha)
+                       parcel_alpha=parcel_alpha,
+                       annotations=annotations,
+                       center_xy=center_xy)
 
     n = len(times)
     ext, enc_args = _encoder_args(codec)

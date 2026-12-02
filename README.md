@@ -66,6 +66,29 @@ building color against the ground (1.0 = default look, >1 makes buildings pop,
 incidence coloring and yield calculations are unaffected. Non-default values
 add a `_c<factor>` suffix to output filenames so renders don't collide.
 
+`--annotate SPEC` (video and image, repeatable) draws overlay graphics on every
+frame. SPEC is one of
+
+```text
+rect    CX,CY,W,H    [COLOR [WIDTH]]    # hollow rectangle
+ellipse CX,CY,RX,RY  [COLOR [WIDTH]]    # hollow ellipse
+arrow   X1,Y1,X2,Y2  [COLOR [WIDTH]]    # arrowhead at (X2,Y2)
+```
+
+Coordinates are meters, east/north offsets from the study center (negative =
+west/south, same convention as `--parcel-shift`). COLOR is `R,G,B[,A]` with
+alpha in 0-1 (like `--catastro-color`), `#RRGGBB[AA]`, or a named color
+(default white ~90% opaque); WIDTH is the stroke width in output pixels
+(default 3). Annotations draw in the order given and add an `_ann` suffix to
+output filenames.
+
+```bash
+sombras video --date 2025-12-21 \
+  --annotate "rect 8,6,14,10 #ffd400 4" \
+  --annotate "ellipse -6,-8,3,3 lime" \
+  --annotate "arrow 20,-15,9,-3 red 4"
+```
+
 sombras image options: `--hour` (fixed local time `HH[:MM]` or range `HH-HH`, same semantics as `video`; `--month` without `--hour` defaults to all 24 hours of each day; with `--date`/`--year`, omitting `--hour` renders every `--step-min` timestep of the day), `--step-min`, `--res`, `--incidence`, `--ortho`. Images are written as JPEG (quality 90) in a date hierarchy — `YYYY/mm/DD/HH.jpg` (e.g. `output/2025/06/01/13.jpg`), so no folder holds hundreds of files; frames off the hour get `HH-MM.jpg` (e.g. `13-30.jpg`).
 
 Outputs go to `output/` by default; override per run with `--out DIR` or the `SOMBRA_OUT` env var.

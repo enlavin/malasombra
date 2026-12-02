@@ -19,7 +19,9 @@ def render_images(grid: dict, bmask, times: pd.DatetimeIndex,
                   parcel_polys: list[list[tuple[float, float]]] | None = None,
                   show_outline: bool = True,
                   parcel_color=None,
-                  parcel_alpha: float | None = None) -> None:
+                  parcel_alpha: float | None = None,
+                  annotations: list | None = None,
+                  center_xy: tuple[float, float] | None = None) -> None:
     """Write one JPEG per timestamp under ``out_dir/YYYY/mm/DD/``.
 
     Filename is the hour (``HH.jpg``), plus ``-MM`` minutes only when a
@@ -34,10 +36,14 @@ def render_images(grid: dict, bmask, times: pd.DatetimeIndex,
                        parcel_polys=parcel_polys,
                        show_outline=show_outline,
                        parcel_color=parcel_color,
-                       parcel_alpha=parcel_alpha)
+                       parcel_alpha=parcel_alpha,
+                       annotations=annotations,
+                       center_xy=center_xy)
     csfx = (f"_c{building_contrast:g}"
             if building_contrast != 1.0 else "")
     sfx = ("_inc" if show_incidence else "") + csfx
+    if annotations:
+        sfx += "_ann"
     n = len(times)
     step(f"Rendering {n} images -> {out_dir}/YYYY/mm/DD/HH.jpg")
     prog = Progress(n, "images")

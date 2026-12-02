@@ -61,6 +61,23 @@ def _parcel_style(args: argparse.Namespace) -> "tuple[np.ndarray, float] | None"
                          f"in 0-255 and a in 0-1 (got {spec!r}: {ex})") from ex
 
 
+def _annotations(args: argparse.Namespace) -> list:
+    """Parsed --annotate overlays, or [] when none given."""
+    specs = getattr(args, "annotate", None)
+    if not specs:
+        return []
+    from .annotations import parse_annotations
+
+    try:
+        return parse_annotations(specs)
+    except ValueError as ex:
+        raise SystemExit(f"--annotate must be 'rect CX,CY,W,H', "
+                         f"'ellipse CX,CY,RX,RY' or 'arrow X1,Y1,X2,Y2', "
+                         f"optionally followed by COLOR [WIDTH]; coordinates "
+                         f"are meters E/N from the study center "
+                         f"(got {ex})") from ex
+
+
 def _parcel_for_render(lat: float, lon: float, st, ortho,
                        args: argparse.Namespace,
                        parcel: dict | None = None
@@ -229,6 +246,10 @@ def cmd_video(args: argparse.Namespace) -> int:
     out_dir = _out_dir(args)
     res = args.res
     st = Study(lat, lon, args.radius, res=res)
+    from .geo import to_utm
+
+    center_xy = to_utm(lat, lon)
+    annots = _annotations(args)
     ortho_rgb = None
     snap_ortho = None
     if args.ortho or (args.catastro
@@ -261,6 +282,8 @@ def cmd_video(args: argparse.Namespace) -> int:
     sfx = "_inc" if args.incidence else ""
     if args.building_contrast != 1.0:
         sfx += f"_c{args.building_contrast:g}"
+    if annots:
+        sfx += "_ann"
     pc, pa = _parcel_style(args) or (None, None)
 
     if args.hour:
@@ -304,7 +327,8 @@ def cmd_video(args: argparse.Namespace) -> int:
                      building_contrast=args.building_contrast,
                      parcel_polys=parcel_polys,
                      show_outline=args.show_outline,
-                     parcel_color=pc, parcel_alpha=pa)
+                     parcel_color=pc, parcel_alpha=pa,
+                     annotations=annots, center_xy=center_xy)
         return 0
     if args.date:
         times, sp = st.times_solpos(date=args.date, year=None,
@@ -321,7 +345,8 @@ def cmd_video(args: argparse.Namespace) -> int:
                      building_contrast=args.building_contrast,
                      parcel_polys=parcel_polys,
                      show_outline=args.show_outline,
-                     parcel_color=pc, parcel_alpha=pa)
+                     parcel_color=pc, parcel_alpha=pa,
+                     annotations=annots, center_xy=center_xy)
     else:
         times, sp = st.times_solpos(date=None, year=args.year,
                                     step_min=args.step_min)
@@ -337,7 +362,8 @@ def cmd_video(args: argparse.Namespace) -> int:
                      building_contrast=args.building_contrast,
                      parcel_polys=parcel_polys,
                      show_outline=args.show_outline,
-                     parcel_color=pc, parcel_alpha=pa)
+                     parcel_color=pc, parcel_alpha=pa,
+                     annotations=annots, center_xy=center_xy)
         summ = st.yield_summary(times, sp, args.step_min)
         print(f"sky view factor (roof): {summ['svf_mean']}")
         for row in summ["planes"]:
@@ -358,6 +384,10 @@ def cmd_image(args: argparse.Namespace) -> int:
     lat, lon = _coords(args)
     out_dir = _out_dir(args)
     st = Study(lat, lon, args.radius, res=getattr(args, "res", None))
+    from .geo import to_utm
+
+    center_xy = to_utm(lat, lon)
+    annots = _annotations(args)
     ortho_rgb = None
     snap_ortho = None
     if args.ortho or (args.catastro
@@ -420,7 +450,8 @@ def cmd_image(args: argparse.Namespace) -> int:
                   building_contrast=args.building_contrast,
                   parcel_polys=parcel_polys,
                   show_outline=args.show_outline,
-                  parcel_color=pc, parcel_alpha=pa)
+                  parcel_color=pc, parcel_alpha=pa,
+                  annotations=annots, center_xy=center_xy)
     return 0
 
 
@@ -549,6 +580,13 @@ def build_parser() -> argparse.ArgumentParser:
     v.add_argument("--parcel-shift", metavar="DX,DY",
                    help="shift the catastro parcel by DX,DY meters (UTM "
                         "E/N); overrides the ortho-edge auto-snap")
+    v.add_argument("--annotate", action="append", metavar="SPEC",
+                   help="overlay, repeatable: 'rect CX,CY,W,H', 'ellipse "
+                        "CX,CY,RX,RY' or 'arrow X1,Y1,X2,Y2', optionally "
+                        "followed by COLOR [WIDTH]; coordinates are meters "
+                        "E/N from the study center, COLOR is R,G,B[,A] "
+                        "(A 0-1), #RRGGBB[AA] or a named color (default "
+                        "white, WIDTH 3 px)")
     v.set_defaults(func=cmd_video)
 
     i = sub.add_parser("image", parents=[common],
@@ -588,6 +626,13 @@ def build_parser() -> argparse.ArgumentParser:
     i.add_argument("--parcel-shift", metavar="DX,DY",
                    help="shift the catastro parcel by DX,DY meters (UTM "
                         "E/N); overrides the ortho-edge auto-snap")
+    i.add_argument("--annotate", action="append", metavar="SPEC",
+                   help="overlay, repeatable: 'rect CX,CY,W,H', 'ellipse "
+                        "CX,CY,RX,RY' or 'arrow X1,Y1,X2,Y2', optionally "
+                        "followed by COLOR [WIDTH]; coordinates are meters "
+                        "E/N from the study center, COLOR is R,G,B[,A] "
+                        "(A 0-1), #RRGGBB[AA] or a named color (default "
+                        "white, WIDTH 3 px)")
     i.set_defaults(func=cmd_image)
 
     o = sub.add_parser("ortho", parents=[common],
