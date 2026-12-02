@@ -43,7 +43,7 @@ automáticamente a los bordes de la ortofoto: una traslación pura sobre una
 ventana de ±6 m se puntúa por la magnitud del gradiente de la ortofoto bajo el
 contorno de la parcela; si la mejor puntuación no es claramente superior a la
 sin desplazar, o hay un pico competidor casi tan fuerte (manzanas densas con
-bordeles compartidos), el ajuste se rechaza con un aviso y la parcela se deja
+bordes compartidos), el ajuste se rechaza con un aviso y la parcela se deja
 sin desplazar. `--parcel-shift DX,DY` (metros, UTM E/N, en `catastro`, `video`
 e `image`) aplica una traslación manual y anula el ajuste automático; el
 desplazamiento aplicado y los diagnósticos del ajuste se guardan en el informe
