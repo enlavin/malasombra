@@ -2,6 +2,7 @@
 name = "sombras"
 version = "0.1.0"
 description = "Shadow study for a solar grid project using PNOA LiDAR data (Spain)"
+license = "MIT"
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "requests>=2.32",
