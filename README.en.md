@@ -8,7 +8,7 @@ Shadow study for a rooftop solar project using free PNOA LiDAR data (IGN/CNIG, S
 
 Example one-day shadow animation (`sombras video --date ...`):
 
-https://github.com/enlavin/malasombra/raw/main/assets/sombras.mp4
+[![Shadow animation](assets/sombras-poster.jpg)](https://github.com/enlavin/malasombra/raw/main/assets/sombras.mp4)
 
 Coordinates (WGS84 decimal degrees, longitude negative in Spain) are given per run via
 `--lat/--long` or the `SOMBRA_LAT`/`SOMBRA_LONG` environment variables. Default study
